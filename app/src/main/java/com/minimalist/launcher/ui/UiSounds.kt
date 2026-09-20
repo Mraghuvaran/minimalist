@@ -5,56 +5,176 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.SoundPool
 import android.os.Build
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
 
 /**
- * Cute synthesized UI sounds ("earcons") — zero assets, generated PCM.
+ * Cute UI sounds ("earcons") — Pixabay royalty-free assets when present,
+ * synthesized fallback otherwise.
  *
- * Designed after Material Design sound guidance + Apple HIG + UX earcon
- * research (see AGENTS.md):
- * - pop: tap micro-interaction. Short downward pitch sweep (<100ms) reads as
- *   a crisp click; paired with a tap haptic at the call site.
- * - chime: success hero (focus complete, PIN set). Ascending *major*
- *   arpeggio with a decay tail — bright, reassuring, cuts through ambient
- *   noise without startling.
- * - thunk: error/blocked. Two *descending* notes, dull timbre — informative,
- *   never jarring. Always paired with on-screen text explaining the error.
+ * Asset files live in `app/src/main/res/raw/` as `pop.mp3`, `chime.mp3`,
+ * `thunk.mp3` (mp3/wav/ogg all work; lowercase names required). They are
+ * resolved with `getIdentifier`, so the app compiles and runs even before
+ * the files are added — anything missing falls back to the built-in synth.
  *
- * All three share one timbre (sine + soft 2nd harmonic) so they feel like a
- * family. Multi-modal by design: sound always accompanies a haptic + visual,
- * never carries meaning alone. Skipped in silent/vibrate mode; never throws,
+ * Roles (per Material/Apple earcon research):
+ * - pop: tap micro-interaction (short click).
+ * - chime: success hero (focus complete, PIN set) — ascending, bright.
+ * - thunk: error/blocked — descending, dull, always with on-screen text.
+ *
+ * Playback is via [SoundPool] (right API for short UI sounds) with
+ * `USAGE_MEDIA`, so it follows the music volume users actually turn up.
+ * Multi-modal by design: sound always accompanies a haptic + visual, never
+ * carries meaning alone. Skipped in silent/vibrate mode; never throws,
  * never blocks the UI thread.
+ *
+ * Pixabay Content License: free for commercial use, no attribution required.
  */
 object UiSounds {
 
     private const val TAG = "UiSounds"
     private const val SAMPLE_RATE = 22050
-    private const val AMPLITUDE = 0.6 // clearly audible, still gentle
+    private const val AMPLITUDE = 0.6
 
-    // Tap: 720 -> 520 Hz pop, 90ms. Downward sweeps read as clicks/pops.
-    private val popPcm: ShortArray by lazy {
+    private const val ASSET_POP = "pop"
+    private const val ASSET_CHIME = "chime"
+    private const val ASSET_THUNK = "thunk"
+
+    private val lock = Any()
+    private var soundPool: SoundPool? = null
+    private val sampleIds = mutableMapOf<String, Int>() // asset name -> sampleId (0 = missing)
+    private val loadedSamples = mutableSetOf<Int>()
+
+    // --- Synthesized fallback (used when an asset is missing/not yet loaded) ---
+
+    private val synthPop: ShortArray by lazy {
         sweep(freqFromHz = 720.0, freqToHz = 520.0, ms = 90, decay = 30.0, harmonicGain = 0.25f)
     }
-    // Success: E5 -> G5 -> C6 major arpeggio (~380ms hero with a soft tail).
-    private val chimePcm: ShortArray by lazy {
+    private val synthChime: ShortArray by lazy {
         val e5 = sweep(659.3, 659.3, ms = 140, decay = 12.0, harmonicGain = 0.2f)
         val g5 = sweep(784.0, 784.0, ms = 140, decay = 12.0, harmonicGain = 0.2f)
         val c6 = sweep(1046.5, 1046.5, ms = 220, decay = 8.0, harmonicGain = 0.2f)
         mix(mix(e5, g5), c6)
     }
-    // Error: gentle two-note descent, E4 -> C4 (major third down = "uh-oh").
-    private val thunkPcm: ShortArray by lazy {
+    private val synthThunk: ShortArray by lazy {
         val first = sweep(329.6, 329.6, ms = 140, decay = 14.0, harmonicGain = 0.1f)
         val second = sweep(261.6, 246.0, ms = 200, decay = 12.0, harmonicGain = 0.1f)
         mix(first, second)
     }
 
-    fun pop(context: Context, enabled: Boolean) = play(context, enabled, popPcm, "pop")
-    fun chime(context: Context, enabled: Boolean) = play(context, enabled, chimePcm, "chime")
-    fun thunk(context: Context, enabled: Boolean) = play(context, enabled, thunkPcm, "thunk")
+    fun pop(context: Context, enabled: Boolean) =
+        play(context, enabled, ASSET_POP, synthPop, "pop")
+
+    fun chime(context: Context, enabled: Boolean) =
+        play(context, enabled, ASSET_CHIME, synthChime, "chime")
+
+    fun thunk(context: Context, enabled: Boolean) =
+        play(context, enabled, ASSET_THUNK, synthThunk, "thunk")
+
+    private fun play(
+        context: Context,
+        enabled: Boolean,
+        assetName: String,
+        synthPcm: ShortArray,
+        name: String
+    ) {
+        if (!enabled) {
+            android.util.Log.d(TAG, "$name skipped: toggle off")
+            return
+        }
+        val appContext = try {
+            context.applicationContext
+        } catch (_: Exception) {
+            null
+        } catch (_: Error) {
+            null
+        } ?: return
+        try {
+            val audioManager =
+                appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val ringer = try {
+                audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+            } catch (_: Exception) { AudioManager.RINGER_MODE_NORMAL } catch (_: Error) { AudioManager.RINGER_MODE_NORMAL }
+            // Respect silent/vibrate: cute sounds never interrupt quiet.
+            if (ringer != AudioManager.RINGER_MODE_NORMAL) {
+                android.util.Log.d(TAG, "$name skipped: ringer mode $ringer")
+                return
+            }
+        } catch (_: Exception) {
+            return
+        } catch (_: Error) {
+            return
+        }
+        // Prefer the Pixabay asset; fall back to synth while it loads or if absent.
+        if (playAsset(appContext, assetName, name)) return
+        playSynth(synthPcm, name)
+    }
+
+    /** @return true if the asset played. */
+    private fun playAsset(appContext: Context, assetName: String, name: String): Boolean {
+        try {
+            val pool = pool(appContext) ?: return false
+            val sampleId = synchronized(lock) {
+                sampleIds.getOrPut(assetName) {
+                    val resId = try {
+                        appContext.resources.getIdentifier(assetName, "raw", appContext.packageName)
+                    } catch (_: Exception) { 0 } catch (_: Error) { 0 }
+                    if (resId == 0) {
+                        android.util.Log.d(TAG, "$name: no res/raw asset, using synth")
+                        0
+                    } else {
+                        try {
+                            pool.load(appContext, resId, 1)
+                        } catch (_: Exception) { 0 } catch (_: Error) { 0 }
+                    }
+                }
+            }
+            if (sampleId == 0 || !synchronized(lock) { sampleId in loadedSamples }) return false
+            val streamId = try {
+                pool.play(sampleId, 1f, 1f, 1, 0, 1f)
+            } catch (_: Exception) { 0 } catch (_: Error) { 0 }
+            if (streamId == 0) return false
+            android.util.Log.d(TAG, "$name playing asset")
+            return true
+        } catch (_: Exception) {
+            return false
+        } catch (_: Error) {
+            return false
+        }
+    }
+
+    private fun pool(appContext: Context): SoundPool? {
+        synchronized(lock) {
+            soundPool?.let { return it }
+            return try {
+                val attrs = AudioAttributes.Builder()
+                    // MEDIA follows the music volume users actually turn up;
+                    // SONIFICATION was whisper-quiet on some ROMs.
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                SoundPool.Builder()
+                    .setMaxStreams(3)
+                    .setAudioAttributes(attrs)
+                    .build()
+                    .also { pool ->
+                        pool.setOnLoadCompleteListener { _, sampleId, status ->
+                            synchronized(lock) {
+                                if (status == 0) loadedSamples.add(sampleId)
+                            }
+                        }
+                        soundPool = pool
+                    }
+            } catch (_: Exception) {
+                null
+            } catch (_: Error) {
+                null
+            }
+        }
+    }
 
     /**
      * Sine with linear pitch sweep [freqFromHz] -> [freqToHz], click-free
@@ -102,36 +222,14 @@ object UiSounds {
         return out
     }
 
-    private fun play(context: Context, enabled: Boolean, pcm: ShortArray, name: String) {
-        if (!enabled) {
-            android.util.Log.d(TAG, "$name skipped: toggle off")
-            return
-        }
+    private fun playSynth(pcm: ShortArray, name: String) {
         if (pcm.isEmpty()) return
-        try {
-            val audioManager =
-                context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            val ringer = try {
-                audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
-            } catch (_: Exception) { AudioManager.RINGER_MODE_NORMAL } catch (_: Error) { AudioManager.RINGER_MODE_NORMAL }
-            // Respect silent/vibrate: cute sounds never interrupt quiet.
-            if (ringer != AudioManager.RINGER_MODE_NORMAL) {
-                android.util.Log.d(TAG, "$name skipped: ringer mode $ringer")
-                return
-            }
-        } catch (_: Exception) {
-            return
-        } catch (_: Error) {
-            return
-        }
         Thread({
             try {
                 val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     AudioTrack.Builder()
                         .setAudioAttributes(
                             AudioAttributes.Builder()
-                                // MEDIA follows the music volume users actually turn up;
-                                // SONIFICATION was whisper-quiet on some ROMs.
                                 .setUsage(AudioAttributes.USAGE_MEDIA)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                                 .build()
@@ -164,7 +262,7 @@ object UiSounds {
                     }
                     track.play()
                     val written = track.write(pcm, 0, pcm.size)
-                    android.util.Log.d(TAG, "$name playing: frames=${pcm.size} written=$written")
+                    android.util.Log.d(TAG, "$name playing synth: frames=${pcm.size} written=$written")
                     // Block only this throwaway thread until the blip finishes.
                     Thread.sleep((pcm.size * 1000L / SAMPLE_RATE) + 60L)
                     track.stop()
