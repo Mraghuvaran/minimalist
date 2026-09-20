@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Crashes lintVitalAnalyzeRelease on AGP 8.7.3: the detector shipped in
+         lifecycle 2.9.4 is compiled against a newer Kotlin analysis API
+         (IncompatibleClassChangeError: KaCallableMemberCall). The app uses
+         StateFlow, not LiveData, so this check is inapplicable. Re-enable
+         after moving to AGP 9.x. -->
+    <issue id="NonNullableMutableLiveData" severity="ignore" />
+</lint>

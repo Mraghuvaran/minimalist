@@ -1,0 +1,22 @@
+# Gradle
+.gradle/
+build/
+**/build/
+
+# Local configuration
+local.properties
+signing.properties
+
+# Keystores — never commit
+*.jks
+*.keystore
+*.p12
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+.DS_Store
+
+# Local env / secrets
+.env
+.env.*

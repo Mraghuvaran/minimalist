@@ -1,0 +1,155 @@
+package com.minimalist.launcher
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import androidx.fragment.app.FragmentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import com.minimalist.launcher.ui.LauncherRoot
+import com.minimalist.launcher.ui.LauncherTheme
+import com.minimalist.launcher.ui.LauncherViewModel
+
+class MainActivity : FragmentActivity() {
+
+    private val viewModel: LauncherViewModel by viewModels()
+
+    private val sensorManager by lazy {
+        getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    }
+    private var accelSensor: Sensor? = null
+    private var lastShakeAt = 0L
+    private var lastResumeRefreshAt = 0L
+
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_PACKAGE_ADDED ||
+                action == Intent.ACTION_PACKAGE_REMOVED ||
+                action == Intent.ACTION_PACKAGE_REPLACED ||
+                action == Intent.ACTION_PACKAGE_CHANGED
+            ) {
+                viewModel.refreshApps()
+            }
+        }
+    }
+
+    private val shakeListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            val values = event.values
+            if (values.size < 3) return
+            val x = values[0] / SensorManager.GRAVITY_EARTH
+            val y = values[1] / SensorManager.GRAVITY_EARTH
+            val z = values[2] / SensorManager.GRAVITY_EARTH
+            val g = kotlin.math.sqrt(x * x + y * y + z * z)
+            if (g > 2.7f) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastShakeAt > 800) {
+                    lastShakeAt = now
+                    viewModel.shuffleQuote()
+                }
+            }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val contrastLevel by viewModel.contrastLevel.collectAsState()
+            LauncherTheme(contrastLevel = contrastLevel) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    LauncherRoot(viewModel)
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            viewModel.setShowHidden(false)
+            viewModel.openScreen(com.minimalist.launcher.ui.LauncherScreen.HOME)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.startWidgetListening()
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addAction(Intent.ACTION_PACKAGE_CHANGED)
+                addDataScheme("package")
+            }
+            // Android 14+ (targetSdk 34+) requires an explicit exported flag for
+            // runtime receivers; without it registration throws and the app list
+            // silently goes stale on newer devices.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(packageReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(packageReceiver, filter)
+            }
+        } catch (_: Exception) {
+        } catch (_: Error) {
+        }
+    }
+
+    override fun onStop() {
+        try { unregisterReceiver(packageReceiver) } catch (_: Exception) {} catch (_: Error) {}
+        viewModel.stopWidgetListening()
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // P0: lightweight refresh only; throttle to avoid double-refresh on rapid resume.
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastResumeRefreshAt > 1500) {
+            lastResumeRefreshAt = now
+            viewModel.refreshApps()
+        }
+        try {
+            accelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            accelSensor?.let { sensorManager?.registerListener(shakeListener, it, SensorManager.SENSOR_DELAY_UI) }
+        } catch (_: Exception) {
+        } catch (_: Error) {
+        }
+    }
+
+    override fun onPause() {
+        try {
+            sensorManager?.unregisterListener(shakeListener)
+        } catch (_: Exception) {
+        } catch (_: Error) {
+        }
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+    }
+}
