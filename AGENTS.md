@@ -62,8 +62,12 @@ targetSdk 35). Single `app` module. Package `com.minimalist.launcher`.
   always pass `LocalView.current` and the `hapticsEnabled` toggle. Never call
   `view.performHapticFeedback` directly (bypasses the toggle).
 - Sounds via `UiSounds.pop/chime/thunk(context, enabled)` — synthesized PCM,
-  no assets. `pop` = launch/confirm, `chime` = success/completion,
-  `thunk` = error. `UiSounds` already skips silent/vibrate mode; callers only
+  no assets. `pop` = tap micro-interaction (short downward sweep <100ms),
+  `chime` = success hero (ascending E5→G5→C6 major arpeggio ~380ms),
+  `thunk` = error (gentle two-note descent, always with on-screen text).
+  Per Material/Apple earcon research: ascending major = positive, descending
+  = negative, shared sine+harmonic timbre = one family, sound always rides
+  with a haptic + visual and never carries meaning alone. `UiSounds` already skips silent/vibrate mode; callers only
   gate on the `soundsEnabled` toggle. Sounds use `USAGE_MEDIA` (follows the
   music volume users actually turn up — `SONIFICATION` was whisper-quiet on
   some ROMs) with `MODE_STREAM` playback.
