@@ -232,6 +232,10 @@ class FocusService : Service() {
             Log.w(TAG, "Cannot start focus service", e)
             error.value = "Android could not start the timer. Try again with Focus open."
             false
+        } catch (e: Error) {
+            Log.w(TAG, "Cannot start focus service", e)
+            error.value = "Android could not start the timer. Try again with Focus open."
+            false
         }
     }
 }

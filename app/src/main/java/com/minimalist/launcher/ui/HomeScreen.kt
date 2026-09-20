@@ -285,11 +285,15 @@ fun HomeScreen(
     val clock24h by viewModel.clock24h.collectAsState()
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val hapticsOn by viewModel.hapticsEnabled.collectAsState()
+    val soundsOn by viewModel.soundsEnabled.collectAsState()
 
     var actionsTarget by remember { mutableStateOf<DisplayApp?>(null) }
     val authentication = rememberPinAuthentication(viewModel)
 
     fun launchApp(app: DisplayApp) {
+        Haptics.tap(view, hapticsOn)
+        UiSounds.pop(context, soundsOn)
         if (app.isLocked || app.info.packageName in viewModel.lockedSet.value) {
             authentication.request("Enter PIN for ${app.displayName}") {
                 viewModel.launch(app.info.packageName)
@@ -304,7 +308,7 @@ fun HomeScreen(
     ) { granted ->
         if (granted) {
             onTorchChange(setTorchMode(context, true))
-            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            Haptics.longPress(view, hapticsOn)
         }
     }
 
@@ -323,7 +327,7 @@ fun HomeScreen(
                 torchPermLauncher.launch(android.Manifest.permission.CAMERA)
             }
         }
-        view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        Haptics.longPress(view, hapticsOn)
     }
 
     val density = LocalDensity.current
@@ -395,7 +399,7 @@ fun HomeScreen(
                         onTap = {
                             launchApp(app)
                         },
-                        onLongPress = { actionsTarget = app },
+                        onLongPress = { Haptics.longPress(view, hapticsOn); actionsTarget = app },
                         onSwipeFavorite = {
                             viewModel.toggleFavorite(app.info.packageName, favoriteSet)
                         },
@@ -459,7 +463,7 @@ fun HomeScreen(
                             onTap = {
                                 launchApp(app)
                             },
-                            onLongPress = { actionsTarget = app },
+                            onLongPress = { Haptics.longPress(view, hapticsOn); actionsTarget = app },
                             onSwipeFavorite = {
                                 viewModel.toggleFavorite(app.info.packageName, favoriteSet)
                             },
@@ -579,6 +583,7 @@ fun HomeScreen(
                 { viewModel.moveFavorite(app.info.packageName, 1); actionsTarget = null }
             } else null,
             shortcuts = dialogShortcuts,
+            hapticsOn = hapticsOn,
             onShortcutClick = { shortcut ->
                 actionsTarget = null
                 if (app.isLocked || app.info.packageName in viewModel.lockedSet.value) {

@@ -44,6 +44,8 @@ object PrefKeys {
     val FOCUS_DND = booleanPreferencesKey("focus_dnd")
     val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
     val CONTRAST_LEVEL = intPreferencesKey("contrast_level_v1") // 0: 100%, 1: 80%, 2: 65% (E-ink calm)
+    val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+    val SOUNDS_ENABLED = booleanPreferencesKey("sounds_enabled")
 }
 
 class LauncherPrefs internal constructor(private val store: DataStore<Preferences>) {
@@ -156,6 +158,12 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
     val contrastLevel: Flow<Int> = store.data
         .map { it[PrefKeys.CONTRAST_LEVEL] ?: 0 }
 
+    val hapticsEnabled: Flow<Boolean> = store.data
+        .map { it[PrefKeys.HAPTICS_ENABLED] ?: true }
+
+    val soundsEnabled: Flow<Boolean> = store.data
+        .map { it[PrefKeys.SOUNDS_ENABLED] ?: true }
+
     val pinSalt: Flow<String?> = store.data
         .map { it[PrefKeys.PIN_SALT] }
 
@@ -265,6 +273,18 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
     suspend fun setContrastLevel(level: Int) {
         store.edit { prefs ->
             prefs[PrefKeys.CONTRAST_LEVEL] = level.coerceIn(0, 2)
+        }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        store.edit { prefs ->
+            prefs[PrefKeys.HAPTICS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setSoundsEnabled(enabled: Boolean) {
+        store.edit { prefs ->
+            prefs[PrefKeys.SOUNDS_ENABLED] = enabled
         }
     }
 

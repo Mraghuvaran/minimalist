@@ -97,11 +97,15 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
     val workHideSet by viewModel.workHide.collectAsState()
     val focusManager = LocalFocusManager.current
     val view = LocalView.current
+    val hapticsOn by viewModel.hapticsEnabled.collectAsState()
+    val soundsOn by viewModel.soundsEnabled.collectAsState()
 
     var actionsTarget by remember { mutableStateOf<DisplayApp?>(null) }
     val authentication = rememberPinAuthentication(viewModel)
 
     fun launchApp(app: DisplayApp) {
+        Haptics.tap(view, hapticsOn)
+        UiSounds.pop(context, soundsOn)
         if (app.isLocked || app.info.packageName in viewModel.lockedSet.value) {
             authentication.request("Enter PIN for ${app.displayName}") {
                 viewModel.launch(app.info.packageName)
@@ -272,7 +276,7 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                             onTap = {
                                 launchApp(app)
                             },
-                            onLongPress = { actionsTarget = app },
+                            onLongPress = { Haptics.longPress(view, hapticsOn); actionsTarget = app },
                             onSwipeFavorite = {
                                 viewModel.toggleFavorite(app.info.packageName, favoriteSet)
                             },
@@ -302,7 +306,7 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                                 onTap = {
                                     launchApp(app)
                                 },
-                                onLongPress = { actionsTarget = app },
+                                onLongPress = { Haptics.longPress(view, hapticsOn); actionsTarget = app },
                                 onSwipeFavorite = {
                                     viewModel.toggleFavorite(app.info.packageName, favoriteSet)
                                 },
@@ -552,6 +556,7 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
             },
             workHideLabel = if (workHideSet.contains(app.info.packageName)) "Show during work" else "Hide during work",
             shortcuts = dialogShortcuts,
+            hapticsOn = hapticsOn,
             onShortcutClick = { shortcut ->
                 actionsTarget = null
                 if (app.isLocked || app.info.packageName in viewModel.lockedSet.value) {

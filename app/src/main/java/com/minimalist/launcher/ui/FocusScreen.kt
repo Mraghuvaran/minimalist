@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -81,6 +82,11 @@ fun FocusScreen(viewModel: LauncherViewModel) {
     var notificationsEnabled by remember { mutableStateOf(true) }
     var uiError by remember { mutableStateOf<String?>(null) }
     var pendingStart by rememberSaveable { mutableStateOf(false) }
+    val focusView = LocalView.current
+    val hapticsOn by viewModel.hapticsEnabled.collectAsState()
+    val soundsOn by viewModel.soundsEnabled.collectAsState()
+    // Celebrate each completed session once, even across recompositions.
+    var celebratedSession by rememberSaveable { mutableStateOf("") }
 
     fun areNotificationsEnabled(): Boolean = try {
         context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() ?: true
@@ -129,6 +135,13 @@ fun FocusScreen(viewModel: LauncherViewModel) {
     val running = timer.phase == FocusPhase.RUNNING
     val paused = timer.phase == FocusPhase.PAUSED
     val finished = timer.phase == FocusPhase.COMPLETED
+    LaunchedEffect(finished, timer.sessionId) {
+        if (finished && timer.sessionId.isNotBlank() && celebratedSession != timer.sessionId) {
+            celebratedSession = timer.sessionId
+            Haptics.confirm(focusView, hapticsOn)
+            UiSounds.chime(context, soundsOn)
+        }
+    }
     val totalMs = if (timer.active || finished) timer.totalMs else selectedMinutes * 60_000L
     val remainingMs = when {
         running -> (timer.deadlineElapsedMs - now).coerceIn(0, totalMs)
@@ -207,6 +220,8 @@ fun FocusScreen(viewModel: LauncherViewModel) {
         (uiError ?: serviceError)?.let { Text(it, color = contrastColors().primary, fontSize = 13.sp) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             TextButton(enabled = stored != null && !pendingStart, onClick = {
+                Haptics.confirm(focusView, hapticsOn)
+                UiSounds.pop(context, soundsOn)
                 if (running) FocusService.send(context, FocusService.PAUSE, sessionId = timer.sessionId)
                 else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     pendingStart = true

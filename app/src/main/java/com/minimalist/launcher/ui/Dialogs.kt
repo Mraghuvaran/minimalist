@@ -52,7 +52,8 @@ fun AppActionsDialog(
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
     shortcuts: List<com.minimalist.launcher.data.LauncherRepository.AppShortcut> = emptyList(),
-    onShortcutClick: ((com.minimalist.launcher.data.LauncherRepository.AppShortcut) -> Unit)? = null
+    onShortcutClick: ((com.minimalist.launcher.data.LauncherRepository.AppShortcut) -> Unit)? = null,
+    hapticsOn: Boolean = true
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -74,32 +75,36 @@ fun AppActionsDialog(
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 if (shortcuts.isNotEmpty() && onShortcutClick != null) {
                     for (shortcut in shortcuts) {
-                        DialogOption("↗  ${shortcut.label}") {
+                        DialogOption("↗  ${shortcut.label}", hapticsOn) {
                             onShortcutClick(shortcut)
                         }
                     }
                     HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 4.dp))
                 }
                 if (app.isFavorite) {
-                    onMoveUp?.let { DialogOption("Move up", it) }
-                    onMoveDown?.let { DialogOption("Move down", it) }
+                    onMoveUp?.let { DialogOption("Move up", hapticsOn, it) }
+                    onMoveDown?.let { DialogOption("Move down", hapticsOn, it) }
                 }
-                DialogOption(if (app.isFavorite) "Remove from favorites" else "Pin to home", onFavorite)
-                DialogOption(if (app.isHidden) "Unhide app" else "Hide app", onHide)
-                DialogOption(if (app.isLocked) "Remove lock" else "Lock with PIN", onLock)
-                DialogOption(workHideLabel, onWorkHide)
-                DialogOption("Rename", onRename)
-                DialogOption("App info", onAppInfo)
-                DialogOption("Uninstall", onUninstall)
+                DialogOption(if (app.isFavorite) "Remove from favorites" else "Pin to home", hapticsOn, onFavorite)
+                DialogOption(if (app.isHidden) "Unhide app" else "Hide app", hapticsOn, onHide)
+                DialogOption(if (app.isLocked) "Remove lock" else "Lock with PIN", hapticsOn, onLock)
+                DialogOption(workHideLabel, hapticsOn, onWorkHide)
+                DialogOption("Rename", hapticsOn, onRename)
+                DialogOption("App info", hapticsOn, onAppInfo)
+                DialogOption("Uninstall", hapticsOn, onUninstall)
             }
         }
     )
 }
 
 @Composable
-fun DialogOption(label: String, onClick: () -> Unit) {
+fun DialogOption(label: String, hapticsOn: Boolean = true, onClick: () -> Unit) {
+    val view = androidx.compose.ui.platform.LocalView.current
     TextButton(
-        onClick = onClick,
+        onClick = {
+            Haptics.tick(view, hapticsOn)
+            onClick()
+        },
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
@@ -141,7 +146,10 @@ internal class PendingPinAction(val title: String, val action: () -> Unit)
 @Composable
 internal fun rememberPinAuthentication(viewModel: LauncherViewModel): PinAuthentication {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val pinView = androidx.compose.ui.platform.LocalView.current
     val biometricEnabled by viewModel.biometricEnabled.collectAsState()
+    val hapticsOn by viewModel.hapticsEnabled.collectAsState()
+    val soundsOn by viewModel.soundsEnabled.collectAsState()
     val authentication = remember(viewModel) { PinAuthentication() }
 
     authentication.pending?.let { request ->
@@ -172,9 +180,15 @@ internal fun rememberPinAuthentication(viewModel: LauncherViewModel): PinAuthent
                 onConfirm = { pin ->
                     // Read the current credential, not the one captured when the menu opened.
                     if (viewModel.checkPin(pin, viewModel.pinHash.value)) {
+                        Haptics.confirm(pinView, hapticsOn)
+                        UiSounds.chime(context, soundsOn)
                         authentication.complete(request)
                         true
-                    } else false
+                    } else {
+                        Haptics.reject(pinView, hapticsOn)
+                        UiSounds.thunk(context, soundsOn)
+                        false
+                    }
                 }
             )
         }

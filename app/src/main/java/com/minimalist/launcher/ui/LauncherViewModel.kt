@@ -189,6 +189,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
     val contrastLevel: StateFlow<Int> = prefs.contrastLevel
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    val hapticsEnabled: StateFlow<Boolean> = prefs.hapticsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val soundsEnabled: StateFlow<Boolean> = prefs.soundsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
     val widgetId: StateFlow<Int> = prefs.widgetId
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), -1)
 
@@ -462,6 +466,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefs.setContrastLevel(level)
         }
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setHapticsEnabled(enabled) }
+    }
+
+    fun setSoundsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setSoundsEnabled(enabled) }
     }
 
     fun setWidgetId(id: Int) {

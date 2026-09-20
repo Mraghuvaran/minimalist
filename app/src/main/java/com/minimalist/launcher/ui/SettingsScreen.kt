@@ -81,6 +81,8 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
     val focusHistory by viewModel.focusHistory.collectAsState()
     val biometricEnabled by viewModel.biometricEnabled.collectAsState()
     val contrastLevel by viewModel.contrastLevel.collectAsState()
+    val hapticsOn by viewModel.hapticsEnabled.collectAsState()
+    val soundsOn by viewModel.soundsEnabled.collectAsState()
 
     // Changing credentials invalidates any in-progress PIN replacement.
     var showSetPin by remember(pinHash) { mutableStateOf(false) }
@@ -285,6 +287,26 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
             subtitle = if (clock24h) "Showing 14:30" else "Showing 2:30",
             checked = clock24h,
             onChecked = viewModel::setClock24h
+        )
+        HorizontalDivider(color = Hairline)
+
+        SettingsToggleRow(
+            title = "Haptics",
+            subtitle = if (hapticsOn) "Gentle taps as you move" else "Completely still",
+            checked = hapticsOn,
+            onChecked = viewModel::setHapticsEnabled
+        )
+        HorizontalDivider(color = Hairline)
+
+        SettingsToggleRow(
+            title = "Sounds",
+            subtitle = if (soundsOn) "Soft pops and chimes" else "Silent",
+            checked = soundsOn,
+            onChecked = {
+                viewModel.setSoundsEnabled(it)
+                // Little preview so the toggle itself feels alive.
+                if (it) UiSounds.pop(context, true)
+            }
         )
         HorizontalDivider(color = Hairline)
 
