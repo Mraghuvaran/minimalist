@@ -2,9 +2,6 @@ package com.minimalist.launcher.ui
 
 import android.content.Intent
 import android.speech.RecognizerIntent
-import android.view.HapticFeedbackConstants
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -120,17 +117,6 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
     val focusRequester = remember { FocusRequester() }
     val searching = query.isNotBlank()
 
-    val voiceLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val spoken = result.data
-            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            ?.firstOrNull()
-        if (!spoken.isNullOrBlank()) {
-            viewModel.onQueryChange(spoken)
-        }
-    }
-
     fun startVoiceSearch() {
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -140,7 +126,20 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                 )
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Say an app name")
             }
-            voiceLauncher.launch(intent)
+            // Relay: the Activity Result API's random codes crash FragmentActivity.
+            val activity = context.findFragmentActivity() as? com.minimalist.launcher.MainActivity
+            if (activity != null) {
+                activity.launchForResult(intent) { _, data ->
+                    val spoken = data
+                        ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                        ?.firstOrNull()
+                    if (!spoken.isNullOrBlank()) {
+                        viewModel.onQueryChange(spoken)
+                    }
+                }
+            } else {
+                context.startActivity(intent)
+            }
         } catch (_: Exception) {
         } catch (_: Error) {
         }
@@ -376,7 +375,7 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                                         val current = letters.indexOf(activeLetter).coerceAtLeast(0)
                                         val next = (current + steps).coerceIn(0, letters.lastIndex)
                                         if (next != current) {
-                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                            Haptics.tick(view, hapticsOn)
                                             jumpToLetter(letters[next])
                                         }
                                     }
@@ -402,7 +401,7 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                                     role = Role.Button,
                                     onClickLabel = "Jump to letter $letter",
                                     onClick = {
-                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                        Haptics.tick(view, hapticsOn)
                                         jumpToLetter(letter)
                                     }
                                 )

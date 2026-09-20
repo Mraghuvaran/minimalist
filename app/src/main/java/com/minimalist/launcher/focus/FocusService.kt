@@ -140,6 +140,16 @@ class FocusService : Service() {
         // Death before either write retries safely; death after credit cannot double-count.
         store.write(timer)
         releaseDnd()
+        // The completion chime lives here (not the UI) so it plays even when the
+        // Focus screen isn't open. The screen itself only adds the haptic.
+        try {
+            val soundsOn = try {
+                com.minimalist.launcher.data.LauncherPrefs(this).soundsEnabled.first()
+            } catch (_: Exception) { true } catch (_: Error) { true }
+            com.minimalist.launcher.ui.UiSounds.chime(this, soundsOn)
+        } catch (_: Exception) {
+        } catch (_: Error) {
+        }
         val date = Instant.ofEpochMilli(timer.completionWallMs).atZone(ZoneId.systemDefault()).toLocalDate().toString()
         store.recordCompletion(timer, date)
         store.write(claimed)

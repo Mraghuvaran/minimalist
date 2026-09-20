@@ -3,9 +3,6 @@ package com.minimalist.launcher.ui
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.pm.PackageManager
-import android.view.HapticFeedbackConstants
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -303,15 +300,6 @@ fun HomeScreen(
     var renameTarget by remember { mutableStateOf<DisplayApp?>(null) }
     var showSetPin by remember(pinHash) { mutableStateOf(false) }
 
-    val torchPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            onTorchChange(setTorchMode(context, true))
-            Haptics.longPress(view, hapticsOn)
-        }
-    }
-
     fun toggleTorch() {
         if (torchOn) {
             setTorchMode(context, false)
@@ -324,7 +312,18 @@ fun HomeScreen(
             if (granted) {
                 onTorchChange(setTorchMode(context, true))
             } else {
-                torchPermLauncher.launch(android.Manifest.permission.CAMERA)
+                // Relay: the Activity Result API's random codes crash FragmentActivity.
+                try {
+                    (context.findFragmentActivity() as? com.minimalist.launcher.MainActivity)
+                        ?.requestAppPermission(android.Manifest.permission.CAMERA) { ok ->
+                            if (ok) {
+                                onTorchChange(setTorchMode(context, true))
+                                Haptics.longPress(view, hapticsOn)
+                            }
+                        }
+                } catch (_: Exception) {
+                } catch (_: Error) {
+                }
             }
         }
         Haptics.longPress(view, hapticsOn)

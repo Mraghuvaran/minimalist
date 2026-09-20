@@ -1,9 +1,11 @@
 package com.minimalist.launcher
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -35,6 +37,75 @@ class MainActivity : FragmentActivity() {
     private var accelSensor: Sensor? = null
     private var lastShakeAt = 0L
     private var lastResumeRefreshAt = 0L
+
+    // The Activity Result API generates random 32-bit request codes, but
+    // FragmentActivity (required for the biometric prompt) rejects anything
+    // above the lower 16 bits — every permission/result launcher in the app
+    // crashed with "Can only use lower 16 bits for requestCode". So all of
+    // them route through this relay, which owns small controlled codes.
+    private val pendingActivityResults = mutableMapOf<Int, (Int, Intent?) -> Unit>()
+    private val pendingPermissionResults = mutableMapOf<Int, (Boolean) -> Unit>()
+    private var nextRelayCode = 1000
+
+    private fun takeRelayCode(): Int {
+        val code = nextRelayCode++
+        if (nextRelayCode > 60000) nextRelayCode = 1000
+        return code
+    }
+
+    fun launchForResult(intent: Intent, onResult: (resultCode: Int, data: Intent?) -> Unit) {
+        val code = takeRelayCode()
+        pendingActivityResults[code] = onResult
+        try {
+            startActivityForResult(intent, code)
+        } catch (_: Exception) {
+            pendingActivityResults.remove(code)
+            onResult(Activity.RESULT_CANCELED, null)
+        } catch (_: Error) {
+            pendingActivityResults.remove(code)
+            onResult(Activity.RESULT_CANCELED, null)
+        }
+    }
+
+    fun requestAppPermission(permission: String, onResult: (granted: Boolean) -> Unit) {
+        val code = takeRelayCode()
+        pendingPermissionResults[code] = onResult
+        try {
+            // Framework call (not ActivityCompat): no 16-bit re-validation, our
+            // small code passes FragmentActivity's check either way.
+            requestPermissions(arrayOf(permission), code)
+        } catch (_: Exception) {
+            pendingPermissionResults.remove(code)
+            onResult(false)
+        } catch (_: Error) {
+            pendingPermissionResults.remove(code)
+            onResult(false)
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        try {
+            pendingActivityResults.remove(requestCode)?.invoke(resultCode, data)
+        } catch (_: Exception) {
+        } catch (_: Error) {
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        try {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingPermissionResults.remove(requestCode)?.invoke(granted)
+        } catch (_: Exception) {
+        } catch (_: Error) {
+        }
+    }
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {

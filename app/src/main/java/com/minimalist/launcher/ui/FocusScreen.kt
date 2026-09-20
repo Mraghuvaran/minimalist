@@ -7,8 +7,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -101,20 +99,34 @@ fun FocusScreen(viewModel: LauncherViewModel) {
         val action = if (timer.phase == FocusPhase.PAUSED) FocusService.RESUME else FocusService.START
         FocusService.send(context, action, selectedMinutes, timer.sessionId)
     }
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        notificationsEnabled = areNotificationsEnabled()
-        if (pendingStart) {
-            scope.launch {
-                lifecycle.withResumed {
-                    pendingStart = false
-                    sendStart()
+    // MainActivity owns small request codes (see its relay): the Activity Result
+    // API's random 32-bit codes crash on FragmentActivity.
+    fun requestNotificationsPermission() {
+        try {
+            val activity = context.findFragmentActivity() as? com.minimalist.launcher.MainActivity
+            if (activity == null) {
+                pendingStart = false
+                uiError = "Notifications prompt is unavailable on this device."
+                return
+            }
+            activity.requestAppPermission(Manifest.permission.POST_NOTIFICATIONS) { _ ->
+                notificationsEnabled = areNotificationsEnabled()
+                if (pendingStart) {
+                    scope.launch {
+                        lifecycle.withResumed {
+                            pendingStart = false
+                            sendStart()
+                        }
+                    }
                 }
             }
+        } catch (_: Exception) {
+            pendingStart = false
+            uiError = "Notifications prompt is unavailable on this device."
+        } catch (_: Error) {
+            pendingStart = false
+            uiError = "Notifications prompt is unavailable on this device."
         }
-    }
-    val dndSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        hasDndAccess = dnd.hasAccess()
-        // Access grant alone does not opt in: the user explicitly flips the toggle after returning.
     }
 
     LaunchedEffect(lifecycle) {
@@ -138,8 +150,9 @@ fun FocusScreen(viewModel: LauncherViewModel) {
     LaunchedEffect(finished, timer.sessionId) {
         if (finished && timer.sessionId.isNotBlank() && celebratedSession != timer.sessionId) {
             celebratedSession = timer.sessionId
+            // The chime itself comes from FocusService (it fires even with this
+            // screen closed); here we only add the haptic so open UI celebrates too.
             Haptics.confirm(focusView, hapticsOn)
-            UiSounds.chime(context, soundsOn)
         }
     }
     val totalMs = if (timer.active || finished) timer.totalMs else selectedMinutes * 60_000L
@@ -211,8 +224,11 @@ fun FocusScreen(viewModel: LauncherViewModel) {
         }
         if (!hasDndAccess) {
             TextButton(onClick = {
-                try { dndSettings.launch(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+                // Plain startActivity: the RESUMED refresh below re-reads access on
+                // return, so no result contract is needed.
+                try { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
                 catch (_: Exception) { uiError = "DND settings are unavailable on this device." }
+                catch (_: Error) { uiError = "DND settings are unavailable on this device." }
             }, modifier = Modifier.heightIn(min = 48.dp)) { Text("GRANT DND ACCESS", color = contrastColors().primary) }
         }
         if (!notificationsEnabled) Text("Notifications are off. The timer still runs; enable notifications in system settings for background controls and completion alerts.",
@@ -225,7 +241,7 @@ fun FocusScreen(viewModel: LauncherViewModel) {
                 if (running) FocusService.send(context, FocusService.PAUSE, sessionId = timer.sessionId)
                 else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     pendingStart = true
-                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    requestNotificationsPermission()
                 } else sendStart()
             }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(if (running) "PAUSE" else if (paused) "RESUME" else "START", color = contrastColors().primary)

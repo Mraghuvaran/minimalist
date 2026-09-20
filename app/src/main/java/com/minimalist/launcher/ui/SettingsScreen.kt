@@ -4,8 +4,6 @@ import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -128,34 +126,50 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
             }
         }
     }
-    val configLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val returnedId = result.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId)
-            ?: pendingWidgetId
-        finishWidget(result.resultCode == Activity.RESULT_OK && returnedId == pendingWidgetId)
+    // MainActivity relay (see MainActivity.launchForResult): the Activity Result
+    // API's random 32-bit codes crash FragmentActivity ("lower 16 bits").
+    val mainActivity = remember(context) {
+        context.findFragmentActivity() as? com.minimalist.launcher.MainActivity
     }
-    val pickLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val id = pendingWidgetId
-        val returnedId = result.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id) ?: id
-        if (id >= 0 && result.resultCode == Activity.RESULT_OK && returnedId == id) {
-            val info = try { appWidgetManager?.getAppWidgetInfo(id) } catch (_: Exception) { null } catch (_: Error) { null }
-            val configure = info?.configure
-            if (configure != null) {
-                try {
-                    configLauncher.launch(
-                        Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
-                            .setComponent(configure)
-                            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                    )
-                } catch (_: Exception) {
+    fun launchConfig(intent: Intent) {
+        if (mainActivity != null) {
+            mainActivity.launchForResult(intent) { resultCode, data ->
+                val returnedId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId)
+                    ?: pendingWidgetId
+                finishWidget(resultCode == Activity.RESULT_OK && returnedId == pendingWidgetId)
+            }
+        } else {
+            finishWidget(false)
+        }
+    }
+    fun launchPick(intent: Intent) {
+        if (mainActivity != null) {
+            mainActivity.launchForResult(intent) { resultCode, data ->
+                val id = pendingWidgetId
+                val returnedId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id) ?: id
+                if (id >= 0 && resultCode == Activity.RESULT_OK && returnedId == id) {
+                    val info = try { appWidgetManager?.getAppWidgetInfo(id) } catch (_: Exception) { null } catch (_: Error) { null }
+                    val configure = info?.configure
+                    if (configure != null) {
+                        try {
+                            launchConfig(
+                                Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+                                    .setComponent(configure)
+                                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                            )
+                        } catch (_: Exception) {
+                            finishWidget(false)
+                            Toast.makeText(context, "Could not configure widget", Toast.LENGTH_SHORT).show()
+                        } catch (_: Error) {
+                            finishWidget(false)
+                            Toast.makeText(context, "Could not configure widget", Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        finishWidget(info != null)
+                    }
+                } else {
                     finishWidget(false)
-                    Toast.makeText(context, "Could not configure widget", Toast.LENGTH_SHORT).show()
                 }
-            } else {
-                finishWidget(info != null)
             }
         } else {
             finishWidget(false)
@@ -490,7 +504,7 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
                 } else {
                     pendingWidgetId = newId
                     try {
-                        pickLauncher.launch(
+                        launchPick(
                             Intent(AppWidgetManager.ACTION_APPWIDGET_PICK)
                                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, newId)
                         )
@@ -663,9 +677,10 @@ private fun BackupSettings(viewModel: LauncherViewModel) {
     var message by remember { mutableStateOf<String?>(null) }
     val available = !busy && pendingExport == null && pendingImport == null && !showExportPassword && authentication.pending == null
 
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri ->
+    val mainBackupActivity = remember(context) {
+        context.findFragmentActivity() as? com.minimalist.launcher.MainActivity
+    }
+    fun handleExportResult(uri: android.net.Uri?) {
         val envelope = pendingExport
         pendingExport = null
         if (uri != null && envelope != null) {
@@ -692,9 +707,7 @@ private fun BackupSettings(viewModel: LauncherViewModel) {
             message = "Export expired. Please start again."
         }
     }
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
+    fun handleImportResult(uri: android.net.Uri?) {
         busy = false
         if (uri != null) {
             busy = true
@@ -717,6 +730,57 @@ private fun BackupSettings(viewModel: LauncherViewModel) {
                     busy = false
                 }
             }
+        }
+    }
+    // MainActivity relay (see MainActivity.launchForResult): the Activity Result
+    // API's random 32-bit codes crash FragmentActivity ("lower 16 bits").
+    fun launchExportPicker() {
+        val activity = mainBackupActivity
+        if (activity == null) {
+            pendingExport = null
+            message = "Export is unavailable on this device."
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/octet-stream"
+                putExtra(Intent.EXTRA_TITLE, "minimalist-backup.encrypted")
+            }
+            activity.launchForResult(intent) { resultCode, data ->
+                handleExportResult(if (resultCode == Activity.RESULT_OK) data?.data else null)
+            }
+        } catch (_: Exception) {
+            pendingExport = null
+            message = "No document picker is available."
+        } catch (_: Error) {
+            pendingExport = null
+            message = "No document picker is available."
+        }
+    }
+    fun launchImportPicker() {
+        val activity = mainBackupActivity
+        if (activity == null) {
+            busy = false
+            message = "Import is unavailable on this device."
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/octet-stream", "application/json", "text/plain"))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.launchForResult(intent) { resultCode, data ->
+                handleImportResult(if (resultCode == Activity.RESULT_OK) data?.data else null)
+            }
+        } catch (_: Exception) {
+            busy = false
+            message = "No document picker is available."
+        } catch (_: Error) {
+            busy = false
+            message = "No document picker is available."
         }
     }
 
@@ -781,7 +845,7 @@ private fun BackupSettings(viewModel: LauncherViewModel) {
             message = null
             busy = true
             try {
-                importLauncher.launch(arrayOf("application/octet-stream", "application/json", "text/plain"))
+                launchImportPicker()
             } catch (_: Exception) {
                 busy = false
                 message = "No document picker is available."
@@ -808,7 +872,7 @@ private fun BackupSettings(viewModel: LauncherViewModel) {
                         // Only ciphertext is retained while the external picker is open.
                         password.fill('\u0000')
                         pendingExport = envelope
-                        exportLauncher.launch("minimalist-backup.encrypted")
+                        launchExportPicker()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: BackupEncryption.BackupException) {

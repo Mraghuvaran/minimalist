@@ -47,6 +47,14 @@ targetSdk 35). Single `app` module. Package `com.minimalist.launcher`.
 8. **Secrets stay out of git.** `signing.properties`, `local.properties`,
    `*.jks`/`*.keystore` are gitignored — verify with `git ls-files` before
    committing. No logging of PINs/hashes.
+9. **Never use the Activity Result API in this app.** `MainActivity` must stay
+   a `FragmentActivity` (biometric prompt), and `FragmentActivity` rejects the
+   API's random 32-bit request codes ("Can only use lower 16 bits for
+   requestCode" crash). Route ALL permission/result flows through
+   `MainActivity.launchForResult()` / `requestAppPermission()` (small
+   controlled codes): focus notification permission, torch camera, voice
+   search, widget pick/config, backup export (`ACTION_CREATE_DOCUMENT`) and
+   import (`ACTION_OPEN_DOCUMENT`).
 
 ## Touch feedback conventions
 
@@ -56,7 +64,9 @@ targetSdk 35). Single `app` module. Package `com.minimalist.launcher`.
 - Sounds via `UiSounds.pop/chime/thunk(context, enabled)` — synthesized PCM,
   no assets. `pop` = launch/confirm, `chime` = success/completion,
   `thunk` = error. `UiSounds` already skips silent/vibrate mode; callers only
-  gate on the `soundsEnabled` toggle.
+  gate on the `soundsEnabled` toggle. Sounds use `USAGE_MEDIA` (follows the
+  music volume users actually turn up — `SONIFICATION` was whisper-quiet on
+  some ROMs) with `MODE_STREAM` playback.
 - New toggles: add `PrefKeys` boolean (default in the `Flow` mapping, not just
   UI), `LauncherPrefs.set*()`, ViewModel `StateFlow` + setter, and a
   `SettingsToggleRow`. Feel prefs (haptics/sounds) are device-local — keep
