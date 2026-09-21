@@ -51,18 +51,25 @@ object UiSounds {
     // --- Synthesized fallback (used when an asset is missing/not yet loaded) ---
 
     private val synthPop: ShortArray by lazy {
-        sweep(freqFromHz = 720.0, freqToHz = 520.0, ms = 90, decay = 30.0, harmonicGain = 0.25f)
+        // Click transient + downward sweep = snappy tap.
+        normalize(
+            mix(
+                noiseBurst(ms = 6, decay = 220.0),
+                sweep(freqFromHz = 720.0, freqToHz = 520.0, ms = 90, decay = 30.0, harmonicGain = 0.25f),
+                overlapMs = 6
+            )
+        )
     }
     private val synthChime: ShortArray by lazy {
-        val e5 = sweep(659.3, 659.3, ms = 140, decay = 12.0, harmonicGain = 0.2f)
-        val g5 = sweep(784.0, 784.0, ms = 140, decay = 12.0, harmonicGain = 0.2f)
-        val c6 = sweep(1046.5, 1046.5, ms = 220, decay = 8.0, harmonicGain = 0.2f)
-        mix(mix(e5, g5), c6)
+        val e5 = bell(659.3, ms = 150, decay = 11.0)
+        val g5 = bell(784.0, ms = 150, decay = 11.0)
+        val c6 = bell(1046.5, ms = 260, decay = 7.0)
+        normalize(mix(mix(e5, g5), c6))
     }
     private val synthThunk: ShortArray by lazy {
-        val first = sweep(329.6, 329.6, ms = 140, decay = 14.0, harmonicGain = 0.1f)
-        val second = sweep(261.6, 246.0, ms = 200, decay = 12.0, harmonicGain = 0.1f)
-        mix(first, second)
+        val first = warmTone(329.6, 329.6, ms = 140, decay = 13.0)
+        val second = warmTone(261.6, 240.0, ms = 220, decay = 11.0)
+        normalize(mix(first, second))
     }
 
     fun pop(context: Context, enabled: Boolean) =
@@ -220,6 +227,73 @@ object UiSounds {
             }
         }
         return out
+    }
+
+    /**
+     * Bell-like tone: fundamental plus inharmonic upper partials that decay
+     * faster, which is what makes chimes shimmer instead of buzz.
+     */
+    private fun bell(freqHz: Double, ms: Int, decay: Double): ShortArray {
+        val partials = listOf(
+            Triple(1.0, 1.0f, 1.0),
+            Triple(2.01, 0.35f, 1.7),
+            Triple(2.74, 0.22f, 2.4),
+            Triple(5.43, 0.1f, 3.2)
+        )
+        val n = (SAMPLE_RATE * ms / 1000).coerceAtLeast(1)
+        return ShortArray(n) { i ->
+            val t = i.toDouble() / SAMPLE_RATE
+            val attack = 1.0 - exp(-140.0 * t)
+            var sample = 0.0
+            for ((ratio, gain, decayMul) in partials) {
+                sample += sin(2.0 * PI * freqHz * ratio * t) * gain * exp(-decay * decayMul * t)
+            }
+            (sample * attack * AMPLITUDE * 0.5f * Short.MAX_VALUE).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+    }
+
+    /**
+     * Warm low tone: fundamental plus a soft sub-octave. Dull and round,
+     * never harsh — for error feedback.
+     */
+    private fun warmTone(freqFromHz: Double, freqToHz: Double, ms: Int, decay: Double): ShortArray {
+        val n = (SAMPLE_RATE * ms / 1000).coerceAtLeast(1)
+        val durationS = n.toDouble() / SAMPLE_RATE
+        return ShortArray(n) { i ->
+            val t = i.toDouble() / SAMPLE_RATE
+            val phase = 2.0 * PI * (freqFromHz * t + (freqToHz - freqFromHz) * t * t / (2.0 * durationS))
+            val env = exp(-decay * t) * (1.0 - exp(-80.0 * t))
+            val sample = sin(phase) + sin(phase * 0.5) * 0.45f + sin(phase * 2.0) * 0.1f
+            (sample * env * AMPLITUDE * 0.55f * Short.MAX_VALUE).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+    }
+
+    /** Millisecond noise click — the attack transient real taps have. */
+    private fun noiseBurst(ms: Int, decay: Double): ShortArray {
+        val n = (SAMPLE_RATE * ms / 1000).coerceAtLeast(1)
+        val random = java.util.Random()
+        return ShortArray(n) { i ->
+            val t = i.toDouble() / SAMPLE_RATE
+            ((random.nextFloat() * 2f - 1f) * exp(-decay * t) * AMPLITUDE * Short.MAX_VALUE).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+    }
+
+    /** Scale to a consistent peak so every earcon is equally audible. */
+    private fun normalize(pcm: ShortArray, peak: Float = 0.89f): ShortArray {
+        var max = 0
+        for (s in pcm) {
+            val abs = kotlin.math.abs(s.toInt())
+            if (abs > max) max = abs
+        }
+        if (max == 0) return pcm
+        val scale = peak * Short.MAX_VALUE / max
+        return ShortArray(pcm.size) { i ->
+            (pcm[i] * scale).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
     }
 
     private fun playSynth(pcm: ShortArray, name: String) {

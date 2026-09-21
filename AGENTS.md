@@ -60,9 +60,12 @@ targetSdk 35). Single `app` module. Package `com.minimalist.launcher`.
 
 - Haptics via `Haptics.tap/longPress/confirm/reject/tick(view, enabled)` —
   always pass `LocalView.current` and the `hapticsEnabled` toggle. Never call
-  `view.performHapticFeedback` directly (bypasses the toggle).
-- Sounds via `UiSounds.pop/chime/thunk(context, enabled)` — synthesized PCM,
-  no assets. `pop` = tap micro-interaction (short downward sweep <100ms),
+  `view.performHapticFeedback` directly (bypasses the toggle). Internals use
+  `VibrationEffect.createPredefined` on API 29+ (our minSdk) with a
+  `performHapticFeedback` fallback; system-service lookups use `as?` + null.
+- Sounds via `UiSounds.pop/chime/thunk(context, enabled)` — Pixabay
+  `res/raw` assets when present (`pop/chime/thunk.mp3`, resolved with
+  `getIdentifier` so missing files fall back), else synthesized PCM. `pop` = tap micro-interaction (short downward sweep <100ms),
   `chime` = success hero (ascending E5→G5→C6 major arpeggio ~380ms),
   `thunk` = error (gentle two-note descent, always with on-screen text).
   Per Material/Apple earcon research: ascending major = positive, descending
