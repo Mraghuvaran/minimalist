@@ -8,14 +8,21 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.minimalist.launcher.MainActivity
+import com.minimalist.launcher.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,9 +51,25 @@ class FocusService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Log.d(TAG, "service created")
         store = FocusStore.get(this)
         dnd = FocusDnd(this)
-        notifications = getSystemService(NotificationManager::class.java)
+        // Rule 5: the service lookup can return null on odd ROMs — a lateinit
+        // NPE here would crash-loop the service before the timer even starts.
+        val notificationManager = try {
+            getSystemService(NotificationManager::class.java)
+        } catch (_: Exception) {
+            null
+        } catch (_: Error) {
+            null
+        }
+        if (notificationManager == null) {
+            Log.e(TAG, "NotificationManager unavailable")
+            error.value = "Android blocked notifications, so the focus timer cannot run."
+            stopSelf()
+            return
+        }
+        notifications = notificationManager
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "Focus timer", NotificationManager.IMPORTANCE_LOW))
         notifications.createNotificationChannel(NotificationChannel(DONE_CHANNEL, "Focus completed", NotificationManager.IMPORTANCE_DEFAULT))
         scope.launch {
@@ -72,9 +95,12 @@ class FocusService : Service() {
                             updateDnd()
                             // A queued pause may have removed a later command's early promotion.
                             promote()
+                            Log.d(TAG, "loop: action=${command.action} phase=${timer.phase}")
+                            updateMusic()
                         }
                     } else {
                         releaseDnd()
+                        pauseMusic()
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         if (timer.phase == FocusPhase.PAUSED) notifications.notify(NOTIFICATION_ID, notification())
                         // A newer onStartCommand prevents an older command from stopping its service.
@@ -85,6 +111,14 @@ class FocusService : Service() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                Log.e(TAG, "Focus timer failed", e)
+                error.value = "Focus timer could not save its state. Reopen Focus to recover."
+                releaseDnd()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            } catch (e: Error) {
+                // An Error must not kill the consumer loop silently either: DND
+                // would stay latched with the rule never released.
                 Log.e(TAG, "Focus timer failed", e)
                 error.value = "Focus timer could not save its state. Reopen Focus to recover."
                 releaseDnd()
@@ -101,6 +135,7 @@ class FocusService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Log.d(TAG, "onStartCommand action=${intent?.action} startId=$startId")
         // Every foreground-service start needs promotion, including a resume delivered after
         // PAUSE removed foreground state but before the old service was destroyed.
         try {
@@ -140,6 +175,8 @@ class FocusService : Service() {
         // Death before either write retries safely; death after credit cannot double-count.
         store.write(timer)
         releaseDnd()
+        // Silence the ambient loop so the completion bell lands on its own.
+        pauseMusic()
         // The completion chime lives here (not the UI) so it plays even when the
         // Focus screen isn't open. The screen itself only adds the haptic.
         try {
@@ -171,14 +208,185 @@ class FocusService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "DND unavailable", e)
             error.value = "Could not enable DND. Your focus timer is still running."
+        } catch (e: Error) {
+            Log.w(TAG, "DND unavailable", e)
+            error.value = "Could not enable DND. Your focus timer is still running."
         }
     }
 
     private fun releaseDnd() {
-        try { dnd.release() } catch (e: Exception) {
+        try {
+            dnd.release()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not remove focus DND rule", e)
+            error.value = "Check system DND settings: the focus rule could not be removed."
+        } catch (e: Error) {
             Log.w(TAG, "Could not remove focus DND rule", e)
             error.value = "Check system DND settings: the focus rule could not be removed."
         }
+    }
+
+    // --- Focus ambience (soft looping meditation track while the timer runs) ---
+
+    private var music: MediaPlayer? = null
+    private var musicWanted = false
+    private var hasAudioFocus = false
+    private var audioManager: AudioManager? = null
+    private var focusRequest: AudioFocusRequest? = null
+    private val musicAttrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        try {
+            when (change) {
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    hasAudioFocus = false
+                    musicWanted = false
+                    pauseMusic()
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    hasAudioFocus = false
+                    pauseMusic()
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ->
+                    music?.setVolume(0.25f, 0.25f)
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    music?.setVolume(MUSIC_VOLUME, MUSIC_VOLUME)
+                    if (musicWanted && timer.phase == FocusPhase.RUNNING) startMusic()
+                }
+            }
+        } catch (_: Exception) {
+        } catch (_: Error) {
+        }
+    }
+
+    /** @return true when playback is allowed (enabled + focus granted). */
+    private suspend fun updateMusic() {
+        try {
+            val enabled = try {
+                com.minimalist.launcher.data.LauncherPrefs(this).focusMusic.first()
+            } catch (_: Exception) {
+                true
+            } catch (_: Error) {
+                true // flow default is on
+            }
+            musicWanted = enabled
+            if (!enabled || timer.phase != FocusPhase.RUNNING) {
+                Log.d(TAG, "music off: enabled=$enabled phase=${timer.phase}")
+                pauseMusic()
+                return
+            }
+            startMusic()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Focus music unavailable", e)
+        } catch (e: Error) {
+            Log.w(TAG, "Focus music unavailable", e)
+        }
+    }
+
+    private fun startMusic() {
+        try {
+            val am = audioManager
+                ?: (try {
+                    getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                } catch (_: Exception) {
+                    null
+                } catch (_: Error) {
+                    null
+                })?.also { audioManager = it }
+                ?: return
+            if (!hasAudioFocus) {
+                if (focusRequest == null) {
+                    focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(musicAttrs)
+                        .setOnAudioFocusChangeListener(focusListener, Handler(Looper.getMainLooper()))
+                        .setWillPauseWhenDucked(false)
+                        .build()
+                }
+                val granted = try {
+                    am.requestAudioFocus(focusRequest!!)
+                } catch (_: Exception) {
+                    AudioManager.AUDIOFOCUS_REQUEST_FAILED
+                } catch (_: Error) {
+                    AudioManager.AUDIOFOCUS_REQUEST_FAILED
+                }
+                if (granted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    Log.w(TAG, "focus music: audio focus denied ($granted)")
+                    return
+                }
+                hasAudioFocus = true
+            }
+            val mp = music ?: try {
+                MediaPlayer.create(this, R.raw.focus_ambient)?.also { created ->
+                    created.isLooping = true
+                    created.setVolume(MUSIC_VOLUME, MUSIC_VOLUME)
+                    created.setOnErrorListener { _, _, _ ->
+                        music = null
+                        true
+                    }
+                    music = created
+                }
+            } catch (_: Exception) {
+                null
+            } catch (_: Error) {
+                null
+            } ?: run {
+                Log.w(TAG, "focus music: MediaPlayer.create returned null")
+                return
+            }
+            if (!mp.isPlaying) {
+                mp.setVolume(MUSIC_VOLUME, MUSIC_VOLUME)
+                mp.start()
+                Log.d(TAG, "focus ambient playing")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Focus music start failed", e)
+        } catch (e: Error) {
+            Log.w(TAG, "Focus music start failed", e)
+        }
+    }
+
+    private fun pauseMusic() {
+        try {
+            music?.let { if (it.isPlaying) it.pause() }
+        } catch (_: Exception) {
+        } catch (_: Error) {
+        }
+        // Transient/permanent loss handlers already dropped it; abandoning twice is safe.
+        abandonAudioFocus()
+    }
+
+    private fun abandonAudioFocus() {
+        if (!hasAudioFocus) return
+        hasAudioFocus = false
+        try {
+            val am = audioManager ?: return
+            focusRequest?.let { am.abandonAudioFocusRequest(it) }
+        } catch (_: Exception) {
+        } catch (_: Error) {
+        }
+    }
+
+    private fun releaseMusic() {
+        musicWanted = false
+        abandonAudioFocus()
+        try {
+            music?.let {
+                try {
+                    if (it.isPlaying) it.stop()
+                } catch (_: Exception) {
+                } catch (_: Error) {
+                }
+                it.release()
+            }
+        } catch (_: Exception) {
+        } catch (_: Error) {
+        }
+        music = null
     }
 
     private fun openApp(): PendingIntent = PendingIntent.getActivity(this, 0,
@@ -213,10 +421,12 @@ class FocusService : Service() {
         scope.cancel()
         // onDestroy is not guaranteed after force-stop. Persisted timer is recovered on next open.
         releaseDnd()
+        releaseMusic()
         super.onDestroy()
     }
 
     companion object {
+        private const val MUSIC_VOLUME = 0.7f
         const val START = "com.minimalist.launcher.focus.START"
         const val PAUSE = "com.minimalist.launcher.focus.PAUSE"
         const val RESUME = "com.minimalist.launcher.focus.RESUME"

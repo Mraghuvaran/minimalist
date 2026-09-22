@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -89,6 +90,7 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
     val nameMap by viewModel.customNameMap.collectAsState()
     val pinHash by viewModel.pinHash.collectAsState()
     val showIcons by viewModel.showIcons.collectAsState()
+    val colorfulIcons by viewModel.colourfulIcons.collectAsState()
     val showHidden by viewModel.showHidden.collectAsState()
     val modes by viewModel.modes.collectAsState()
     val workHideSet by viewModel.workHide.collectAsState()
@@ -195,6 +197,14 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
     var drawerDragTotal by remember { mutableStateOf(0f) }
     var railScrubAccum by remember { mutableStateOf(0f) }
     val railStepPx = remember(density) { with(density) { 32.dp.toPx() } }
+    // Letter under the finger / last tapped — drives the big scrub bubble.
+    var scrubLetter by remember { mutableStateOf<Char?>(null) }
+    LaunchedEffect(scrubLetter) {
+        if (scrubLetter != null) {
+            delay(900)
+            scrubLetter = null
+        }
+    }
 
     fun jumpToLetter(letter: Char) {
         indexByLetter[letter]?.let { flatIndex ->
@@ -270,6 +280,8 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                         IconAppRow(
                             app = app,
                             showIcons = showIcons,
+                            colorfulIcons = colorfulIcons,
+                            hapticsEnabled = hapticsOn,
                             iconCache = viewModel.iconCache,
                             highlight = app.highlight,
                             onTap = {
@@ -301,6 +313,8 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                             IconAppRow(
                                 app = app,
                                 showIcons = showIcons,
+                                colorfulIcons = colorfulIcons,
+                                hapticsEnabled = hapticsOn,
                                 iconCache = viewModel.iconCache,
                                 onTap = {
                                     launchApp(app)
@@ -325,7 +339,10 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "Nothing matches \"${query.trim()}\"",
+                                // With a blank query the list is empty because
+                                // everything is hidden/filtered — not a bad search.
+                                text = if (searching) "Nothing matches \"${query.trim()}\""
+                                else "No apps to show right now",
                                 color = contrastColors().secondary,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Light,
@@ -341,42 +358,59 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                                     lineHeight = 19.sp
                                 )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            TextButton(
-                                onClick = { viewModel.onQueryChange("") },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text(
-                                    "CLEAR SEARCH",
-                                    color = contrastColors().primary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppFontFamily, letterSpacing = 2.sp)
-                                )
+                            if (searching) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                TextButton(
+                                    onClick = { viewModel.onQueryChange("") },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(
+                                        "CLEAR SEARCH",
+                                        color = contrastColors().primary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppFontFamily, letterSpacing = 2.sp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
             if (query.isBlank() && letters.size > 3) {
+                // Height-aware scrub rail: each letter takes an equal slice of the
+                // available height so the whole alphabet stays reachable — fixed
+                // 40dp rows overflowed the screen once 15+ letters were present.
+                var railHeightPx by remember { mutableStateOf(0f) }
+                val stepPx = if (letters.isNotEmpty() && railHeightPx > 0f) {
+                    railHeightPx / letters.size
+                } else railStepPx
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .fillMaxHeight()
                         .padding(vertical = 12.dp)
-                        .pointerInput(indexByLetter, railStepPx) {
+                        .onSizeChanged { railHeightPx = it.height.toFloat() }
+                        .pointerInput(indexByLetter, stepPx) {
                             detectVerticalDragGestures(
-                                onDragStart = { railScrubAccum = 0f },
+                                onDragStart = {
+                                    railScrubAccum = 0f
+                                    if (scrubLetter == null) {
+                                        scrubLetter = activeLetter ?: letters.firstOrNull()
+                                    }
+                                },
                                 onVerticalDrag = { _, dragAmount ->
                                     railScrubAccum += dragAmount
-                                    val steps = (railScrubAccum / railStepPx).toInt()
+                                    val steps = (railScrubAccum / stepPx).toInt()
                                     if (steps != 0 && letters.isNotEmpty()) {
-                                        railScrubAccum -= steps * railStepPx
-                                        val current = letters.indexOf(activeLetter).coerceAtLeast(0)
+                                        railScrubAccum -= steps * stepPx
+                                        val current =
+                                            letters.indexOf(scrubLetter ?: activeLetter).coerceAtLeast(0)
                                         val next = (current + steps).coerceIn(0, letters.lastIndex)
                                         if (next != current) {
                                             Haptics.tick(view, hapticsOn)
                                             jumpToLetter(letters[next])
+                                            scrubLetter = letters[next]
                                         }
                                     }
                                 }
@@ -393,7 +427,8 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                             fontSize = 11.sp,
                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                             modifier = Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 40.dp)
+                                .weight(1f)
+                                .sizeIn(minWidth = 44.dp)
                                 .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
@@ -402,6 +437,7 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                                     onClickLabel = "Jump to letter $letter",
                                     onClick = {
                                         Haptics.tick(view, hapticsOn)
+                                        scrubLetter = letter
                                         jumpToLetter(letter)
                                     }
                                 )
@@ -412,6 +448,25 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                             textAlign = TextAlign.Center
                         )
                     }
+                }
+            }
+
+            // Big letter bubble while scrubbing/tapping — makes the jump obvious.
+            scrubLetter?.let { letter ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(112.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xF00F0F0FL)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = letter.toString(),
+                        color = contrastColors().primary,
+                        fontSize = 56.sp,
+                        fontWeight = FontWeight.Light
+                    )
                 }
             }
         }
@@ -502,18 +557,20 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
     }
 
     actionsTarget?.let { app ->
-        // Shortcuts need a LauncherApps IPC: load off the main thread so opening
+        // Shortcuts need a LauncherApps IPC: load in an effect on IO so opening
         // the dialog never janks (or ANRs on slow devices).
         val dialogShortcuts by produceState(
             initialValue = emptyList<com.minimalist.launcher.data.LauncherRepository.AppShortcut>(),
             key1 = app.info.packageName
         ) {
-            value = try {
-                viewModel.getAppShortcuts(app.info.packageName)
-            } catch (_: Exception) {
-                emptyList()
-            } catch (_: Error) {
-                emptyList()
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    viewModel.getAppShortcuts(app.info.packageName)
+                } catch (_: Exception) {
+                    emptyList()
+                } catch (_: Error) {
+                    emptyList()
+                }
             }
         }
         AppActionsDialog(

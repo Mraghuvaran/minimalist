@@ -20,6 +20,7 @@ class BackupManagerTest {
             locked = setOf("com.d"),
             customNames = mapOf("com.a" to "My App"),
             showIcons = true,
+            colourfulIcons = true,
             bedtimeEnabled = true,
             bedtimeStart = 22,
             bedtimeEnd = 7,
@@ -42,6 +43,7 @@ class BackupManagerTest {
         assertEquals(payload.locked, parsed.locked)
         assertEquals(payload.customNames, parsed.customNames)
         assertEquals(payload.showIcons, parsed.showIcons)
+        assertEquals(payload.colourfulIcons, parsed.colourfulIcons)
         assertEquals(payload.bedtimeEnabled, parsed.bedtimeEnabled)
         assertEquals(payload.bedtimeStart, parsed.bedtimeStart)
         assertEquals(payload.bedtimeEnd, parsed.bedtimeEnd)

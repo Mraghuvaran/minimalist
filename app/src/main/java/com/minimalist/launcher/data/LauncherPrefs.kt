@@ -23,6 +23,7 @@ object PrefKeys {
     val PIN_HASH = stringPreferencesKey("pin_hash")
     val PIN_SALT = stringPreferencesKey("pin_salt")
     val SHOW_ICONS = booleanPreferencesKey("show_icons")
+    val COLOURFUL_ICONS = booleanPreferencesKey("colourful_icons")
     val CUSTOM_NAMES = stringPreferencesKey("custom_names_v1")
     val OPENS_DATE = stringPreferencesKey("opens_date")
     val OPENS_COUNT = intPreferencesKey("opens_count")
@@ -46,6 +47,7 @@ object PrefKeys {
     val CONTRAST_LEVEL = intPreferencesKey("contrast_level_v1") // 0: 100%, 1: 80%, 2: 65% (E-ink calm)
     val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
     val SOUNDS_ENABLED = booleanPreferencesKey("sounds_enabled")
+    val FOCUS_MUSIC = booleanPreferencesKey("focus_music")
 }
 
 class LauncherPrefs internal constructor(private val store: DataStore<Preferences>) {
@@ -66,6 +68,7 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
         locked = p[PrefKeys.LOCKED] ?: emptySet(),
         customNames = decodeNames(p[PrefKeys.CUSTOM_NAMES]),
         showIcons = p[PrefKeys.SHOW_ICONS] ?: false,
+        colourfulIcons = p[PrefKeys.COLOURFUL_ICONS] ?: true,
         bedtimeEnabled = p[PrefKeys.BEDTIME_ENABLED] ?: false,
         bedtimeStart = p[PrefKeys.BEDTIME_START] ?: 23,
         bedtimeEnd = p[PrefKeys.BEDTIME_END] ?: 6,
@@ -98,6 +101,10 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
 
     val showIcons: Flow<Boolean> = store.data
         .map { it[PrefKeys.SHOW_ICONS] ?: false }
+
+    /** true = original app colours (default), false = desaturated monochrome. */
+    val colourfulIcons: Flow<Boolean> = store.data
+        .map { it[PrefKeys.COLOURFUL_ICONS] ?: true }
 
     val customNames: Flow<Map<String, String>> = store.data
         .map { prefs -> decodeNames(prefs[PrefKeys.CUSTOM_NAMES]) }
@@ -163,6 +170,10 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
 
     val soundsEnabled: Flow<Boolean> = store.data
         .map { it[PrefKeys.SOUNDS_ENABLED] ?: true }
+
+    /** Device-local feel pref (like haptics/sounds): soft ambient loop during focus. */
+    val focusMusic: Flow<Boolean> = store.data
+        .map { it[PrefKeys.FOCUS_MUSIC] ?: true }
 
     val pinSalt: Flow<String?> = store.data
         .map { it[PrefKeys.PIN_SALT] }
@@ -236,6 +247,12 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
         }
     }
 
+    suspend fun setColourfulIcons(enabled: Boolean) {
+        store.edit { prefs ->
+            prefs[PrefKeys.COLOURFUL_ICONS] = enabled
+        }
+    }
+
     suspend fun setBedtime(enabled: Boolean, start: Int, end: Int) {
         store.edit { prefs ->
             prefs[PrefKeys.BEDTIME_ENABLED] = enabled
@@ -288,6 +305,12 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
         }
     }
 
+    suspend fun setFocusMusic(enabled: Boolean) {
+        store.edit { prefs ->
+            prefs[PrefKeys.FOCUS_MUSIC] = enabled
+        }
+    }
+
     suspend fun setClock24h(enabled: Boolean) {
         store.edit { prefs ->
             prefs[PrefKeys.CLOCK_24H] = enabled
@@ -336,6 +359,7 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
             prefs[PrefKeys.LOCKED] = b.locked
             prefs[PrefKeys.CUSTOM_NAMES] = encodeNames(b.customNames)
             prefs[PrefKeys.SHOW_ICONS] = b.showIcons
+            prefs[PrefKeys.COLOURFUL_ICONS] = b.colourfulIcons
             prefs[PrefKeys.BEDTIME_ENABLED] = b.bedtimeEnabled
             prefs[PrefKeys.BEDTIME_START] = b.bedtimeStart.coerceIn(0, 23)
             prefs[PrefKeys.BEDTIME_END] = b.bedtimeEnd.coerceIn(0, 23)

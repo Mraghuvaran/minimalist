@@ -12,7 +12,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 /**
- * Cute UI sounds ("earcons") — Pixabay royalty-free assets when present,
+ * Cute UI sounds ("earcons") — Mixkit royalty-free assets when present,
  * synthesized fallback otherwise.
  *
  * Asset files live in `app/src/main/res/raw/` as `pop.mp3`, `chime.mp3`,
@@ -31,7 +31,9 @@ import kotlin.math.sin
  * carries meaning alone. Skipped in silent/vibrate mode; never throws,
  * never blocks the UI thread.
  *
- * Pixabay Content License: free for commercial use, no attribution required.
+ * Mixkit Sound Effects License: free for commercial use, no attribution required.
+ * Sources: "Cool interface click tone" (pop), "Relaxing bell chime" (chime),
+ * "Click error" (thunk) — https://mixkit.co/license/#sfxFree
  */
 object UiSounds {
 
@@ -125,17 +127,22 @@ object UiSounds {
         try {
             val pool = pool(appContext) ?: return false
             val sampleId = synchronized(lock) {
-                sampleIds.getOrPut(assetName) {
+                sampleIds[assetName] ?: run {
                     val resId = try {
                         appContext.resources.getIdentifier(assetName, "raw", appContext.packageName)
                     } catch (_: Exception) { 0 } catch (_: Error) { 0 }
                     if (resId == 0) {
                         android.util.Log.d(TAG, "$name: no res/raw asset, using synth")
+                        sampleIds[assetName] = 0
                         0
                     } else {
-                        try {
+                        val loaded = try {
                             pool.load(appContext, resId, 1)
                         } catch (_: Exception) { 0 } catch (_: Error) { 0 }
+                        // Never cache a load() failure: that would pin this asset to
+                        // permanent synth fallback even though the resource exists.
+                        if (loaded != 0) sampleIds[assetName] = loaded
+                        loaded
                     }
                 }
             }

@@ -9,6 +9,7 @@ data class BackupPayload(
     val locked: Set<String> = emptySet(),
     val customNames: Map<String, String> = emptyMap(),
     val showIcons: Boolean = false,
+    val colourfulIcons: Boolean = true,
     val bedtimeEnabled: Boolean = false,
     val bedtimeStart: Int = 23,
     val bedtimeEnd: Int = 6,
@@ -40,6 +41,7 @@ object BackupManager {
             .put("locked", JSONArray(b.locked.toList()))
             .put("customNames", names)
             .put("showIcons", b.showIcons)
+            .put("colourfulIcons", b.colourfulIcons)
             .put("bedtimeEnabled", b.bedtimeEnabled)
             .put("bedtimeStart", b.bedtimeStart)
             .put("bedtimeEnd", b.bedtimeEnd)
@@ -96,6 +98,7 @@ object BackupManager {
                 locked = jsonStringSet(o, "locked"),
                 customNames = names.filterValues { it.isNotBlank() },
                 showIcons = o.optBoolean("showIcons", false),
+                colourfulIcons = o.optBoolean("colourfulIcons", true),
                 bedtimeEnabled = o.optBoolean("bedtimeEnabled", false),
                 bedtimeStart = o.optInt("bedtimeStart", 23),
                 bedtimeEnd = o.optInt("bedtimeEnd", 6),

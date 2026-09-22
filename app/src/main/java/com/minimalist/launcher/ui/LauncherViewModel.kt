@@ -65,6 +65,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val showIcons: StateFlow<Boolean> = prefs.showIcons
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val colourfulIcons: StateFlow<Boolean> = prefs.colourfulIcons
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
     val clock24h: StateFlow<Boolean> = prefs.clock24h
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
     val focusPresets: StateFlow<List<Int>> = prefs.focusPresets
@@ -193,6 +196,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
     val soundsEnabled: StateFlow<Boolean> = prefs.soundsEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val focusMusic: StateFlow<Boolean> = prefs.focusMusic
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
     val widgetId: StateFlow<Int> = prefs.widgetId
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), -1)
 
@@ -226,11 +231,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             prefs.quoteHistory.first()?.let { stored ->
-                _quoteHistory.addAll(stored.takeLast(60))
-                histPos = _quoteHistory.lastIndex
-                if (histPos >= 0) {
-                    _quote.value = _quoteHistory[histPos]
-                    _canGoBack.value = histPos > 0
+                // Rule 3: _quoteHistory/histPos are shared with Dispatchers.Default
+                // writers (shuffleQuote) — every access runs under this monitor.
+                synchronized(_quoteHistory) {
+                    _quoteHistory.addAll(stored.takeLast(60))
+                    histPos = _quoteHistory.lastIndex
+                    if (histPos >= 0) {
+                        _quote.value = _quoteHistory[histPos]
+                        _canGoBack.value = histPos > 0
+                    }
                 }
             }
         }
@@ -253,7 +262,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
-        try { widgetHost.stopListening() } catch (_: Exception) {}
+        try { widgetHost.stopListening() } catch (_: Exception) {} catch (_: Error) {}
         super.onCleared()
     }
 
@@ -266,12 +275,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             _apps.value = repo.loadApps()
             if (!coldStarted) {
                 coldStarted = true
-                try { quotesRepo.loadQuotes() } catch (_: Exception) {}
-                if (_quote.value.isBlank() && _quoteHistory.isEmpty()) {
+                try { quotesRepo.loadQuotes() } catch (_: Exception) {} catch (_: Error) {}
+                if (_quote.value.isBlank() && synchronized(_quoteHistory) { _quoteHistory.isEmpty() }) {
                     quotesRepo.randomQuote()?.let {
                         _quote.value = it
-                        _quoteHistory.add(it)
-                        histPos = _quoteHistory.lastIndex
+                        synchronized(_quoteHistory) {
+                            _quoteHistory.add(it)
+                            histPos = _quoteHistory.lastIndex
+                        }
                         _canGoBack.value = false
                         persistHistory()
                     }
@@ -299,7 +310,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun shuffleQuote() {
         viewModelScope.launch(Dispatchers.Default) {
-            try { quotesRepo.loadQuotes() } catch (_: Exception) {}
+            try { quotesRepo.loadQuotes() } catch (_: Exception) {} catch (_: Error) {}
             quotesRepo.randomQuote(exclude = _quote.value.ifBlank { null })?.let {
                 _quote.value = it
                 val canGoBack = synchronized(_quoteHistory) {
@@ -420,6 +431,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setColourfulIcons(enabled: Boolean) {
+        viewModelScope.launch { prefs.setColourfulIcons(enabled) }
+    }
+
     fun setClock24h(enabled: Boolean) {
         viewModelScope.launch { prefs.setClock24h(enabled) }
     }
@@ -476,6 +491,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefs.setSoundsEnabled(enabled) }
     }
 
+    fun setFocusMusic(enabled: Boolean) {
+        viewModelScope.launch { prefs.setFocusMusic(enabled) }
+    }
+
     fun setWidgetId(id: Int) {
         viewModelScope.launch {
             prefs.setWidgetId(id)
@@ -495,6 +514,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             widgetHost.allocateAppWidgetId()
         } catch (_: Exception) {
             -1
+        } catch (_: Error) {
+            -1
         }
     }
 
@@ -502,6 +523,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         try {
             widgetHost.deleteAppWidgetId(id)
         } catch (_: Exception) {
+        } catch (_: Error) {
         }
     }
 
@@ -509,6 +531,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         try {
             widgetHost.startListening()
         } catch (_: Exception) {
+        } catch (_: Error) {
         }
     }
 
@@ -516,6 +539,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         try {
             widgetHost.stopListening()
         } catch (_: Exception) {
+        } catch (_: Error) {
         }
     }
 

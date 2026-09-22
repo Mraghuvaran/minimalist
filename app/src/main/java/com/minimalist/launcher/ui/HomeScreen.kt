@@ -93,7 +93,15 @@ fun ClockHeader(
     val dateFormat = remember { SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()) }
     val hourFormat = remember { SimpleDateFormat("H", Locale.getDefault()) }
 
-    val batteryPct = remember(now / 60_000L) { readBatteryPct(context) }
+    // Rule 2: BatteryManager is binder IPC — load it in an effect (off the main
+    // thread), keyed on the minute, never inline in composition.
+    var batteryPct by remember { mutableStateOf(-1) }
+    val batteryMinute = now / 60_000L
+    LaunchedEffect(batteryMinute) {
+        batteryPct = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            readBatteryPct(context)
+        }
+    }
     val greeting = remember(now / 3_600_000L) {
         greetingForHour(hourFormat.format(Date(now)).toIntOrNull() ?: 12)
     }
@@ -272,6 +280,7 @@ fun HomeScreen(
     val nameMap by viewModel.customNameMap.collectAsState()
     val pinHash by viewModel.pinHash.collectAsState()
     val showIcons by viewModel.showIcons.collectAsState()
+    val colorfulIcons by viewModel.colourfulIcons.collectAsState()
     val quote by viewModel.quote.collectAsState()
     val canGoBack by viewModel.canGoBack.collectAsState()
     val opensToday by viewModel.opensToday.collectAsState()
@@ -394,6 +403,8 @@ fun HomeScreen(
                     IconAppRow(
                         app = app,
                         showIcons = showIcons,
+                        colorfulIcons = colorfulIcons,
+                        hapticsEnabled = hapticsOn,
                         iconCache = viewModel.iconCache,
                         onTap = {
                             launchApp(app)
@@ -457,6 +468,8 @@ fun HomeScreen(
                         IconAppRow(
                             app = app,
                             showIcons = showIcons,
+                            colorfulIcons = colorfulIcons,
+                            hapticsEnabled = hapticsOn,
                             iconCache = viewModel.iconCache,
                             number = index + 1,
                             onTap = {
@@ -523,18 +536,20 @@ fun HomeScreen(
 
     actionsTarget?.let { app ->
         val favIndex = favorites.indexOfFirst { it.info.packageName == app.info.packageName }
-        // Shortcuts need a LauncherApps IPC: load off the main thread so opening
+        // Shortcuts need a LauncherApps IPC: load in an effect on IO so opening
         // the dialog never janks (or ANRs on slow devices).
         val dialogShortcuts by produceState(
             initialValue = emptyList<com.minimalist.launcher.data.LauncherRepository.AppShortcut>(),
             key1 = app.info.packageName
         ) {
-            value = try {
-                viewModel.getAppShortcuts(app.info.packageName)
-            } catch (_: Exception) {
-                emptyList()
-            } catch (_: Error) {
-                emptyList()
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    viewModel.getAppShortcuts(app.info.packageName)
+                } catch (_: Exception) {
+                    emptyList()
+                } catch (_: Error) {
+                    emptyList()
+                }
             }
         }
         AppActionsDialog(
@@ -621,22 +636,26 @@ fun HomeScreen(
 @Composable
 fun WidgetSlot(viewModel: LauncherViewModel, widgetId: Int) {
     val context = LocalContext.current
-    val info = remember(widgetId) {
-        try {
-            (context.getSystemService(Context.APPWIDGET_SERVICE) as? AppWidgetManager)
-                ?.getAppWidgetInfo(widgetId)
-        } catch (_: Exception) {
-            null
-        } catch (_: Error) {
-            null
+    // Rule 2: getAppWidgetInfo is a binder call — produceState, off the main thread.
+    var info by remember(widgetId) { mutableStateOf<android.appwidget.AppWidgetProviderInfo?>(null) }
+    androidx.compose.runtime.produceState<android.appwidget.AppWidgetProviderInfo?>(initialValue = null, key1 = widgetId) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                (context.getSystemService(Context.APPWIDGET_SERVICE) as? AppWidgetManager)
+                    ?.getAppWidgetInfo(widgetId)
+            } catch (_: Exception) {
+                null
+            } catch (_: Error) {
+                null
+            }
         }
     }
-    if (info == null) return
+    val widgetInfo = info ?: return
     AndroidView(
         factory = {
             try {
                 (try {
-                    viewModel.widgetHost.createView(context, widgetId, info)
+                    viewModel.widgetHost.createView(context, widgetId, widgetInfo)
                 } catch (_: Exception) {
                     null
                 } catch (_: Error) {

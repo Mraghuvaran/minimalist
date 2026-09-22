@@ -155,8 +155,12 @@ internal fun rememberPinAuthentication(viewModel: LauncherViewModel): PinAuthent
     authentication.pending?.let { request ->
         androidx.compose.runtime.key(request) {
             val activity = remember(context) { context.findFragmentActivity() }
-            val hasBiometrics = remember(context, biometricEnabled) {
-                biometricEnabled && activity != null && BiometricAuthHelper.isBiometricAvailable(context)
+            // Rule 2: the biometric/binder query loads in an effect (it used to run
+            // inline in composition for every PIN request).
+            var hasBiometrics by remember(request, context, biometricEnabled) { mutableStateOf(false) }
+            LaunchedEffect(request, context, biometricEnabled) {
+                hasBiometrics = biometricEnabled && activity != null &&
+                    BiometricAuthHelper.isBiometricAvailable(context)
             }
             var biometricPromptShown by remember(request) { mutableStateOf(false) }
 

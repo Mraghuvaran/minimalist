@@ -47,6 +47,14 @@ class MainActivity : FragmentActivity() {
     private val pendingPermissionResults = mutableMapOf<Int, (Boolean) -> Unit>()
     private var nextRelayCode = 1000
 
+    // The maps above belong to one Activity instance, but Android redelivers
+    // results to the *recreated* Activity after rotation/process death — where
+    // the registered callback is gone. Observers (Settings widget flow, Focus
+    // start flow) clear their rememberSaveable pending flags on this tick
+    // instead of staying stuck forever.
+    private val _droppedRelayResults = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val droppedRelayResults: kotlinx.coroutines.flow.StateFlow<Int> = _droppedRelayResults
+
     private fun takeRelayCode(): Int {
         val code = nextRelayCode++
         if (nextRelayCode > 60000) nextRelayCode = 1000
@@ -86,7 +94,9 @@ class MainActivity : FragmentActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         try {
-            pendingActivityResults.remove(requestCode)?.invoke(resultCode, data)
+            val callback = pendingActivityResults.remove(requestCode)
+            if (callback != null) callback(resultCode, data)
+            else _droppedRelayResults.value += 1
         } catch (_: Exception) {
         } catch (_: Error) {
         }
@@ -101,7 +111,9 @@ class MainActivity : FragmentActivity() {
         try {
             val granted = grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
-            pendingPermissionResults.remove(requestCode)?.invoke(granted)
+            val callback = pendingPermissionResults.remove(requestCode)
+            if (callback != null) callback(granted)
+            else _droppedRelayResults.value += 1
         } catch (_: Exception) {
         } catch (_: Error) {
         }

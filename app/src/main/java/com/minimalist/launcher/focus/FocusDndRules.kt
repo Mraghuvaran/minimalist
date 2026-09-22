@@ -21,6 +21,9 @@ internal class FocusDndRules(private val backend: Backend) {
             // Creation and activation are separate system calls; roll back partial creation.
             try { release() } catch (cleanup: Exception) { failure.addSuppressed(cleanup) }
             throw failure
+        } catch (failure: Error) {
+            try { release() } catch (cleanup: Exception) { failure.addSuppressed(cleanup) }
+            throw failure
         }
         return true
     }
@@ -34,12 +37,16 @@ internal class FocusDndRules(private val backend: Backend) {
             val deactivateFailure = try {
                 backend.setActive(id, false)
                 null
-            } catch (e: Exception) { e }
+            } catch (e: Exception) { e } catch (e: Error) { Exception("setActive failed", e) }
             try {
                 check(backend.remove(id)) { "Android did not remove focus DND rule $id" }
             } catch (e: Exception) {
                 deactivateFailure?.let { e.addSuppressed(it) }
                 if (failure == null) failure = e else failure.addSuppressed(e)
+            } catch (e: Error) {
+                val wrapped = Exception("Android did not remove focus DND rule $id", e)
+                deactivateFailure?.let { wrapped.addSuppressed(it) }
+                if (failure == null) failure = wrapped else failure.addSuppressed(wrapped)
             }
         }
         failure?.let { throw it }

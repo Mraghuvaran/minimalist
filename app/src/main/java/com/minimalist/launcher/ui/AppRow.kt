@@ -1,7 +1,6 @@
 package com.minimalist.launcher.ui
 
 import android.graphics.Bitmap
-import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -62,9 +61,9 @@ fun AppRow(
     number: Int? = null,
     showIcon: Boolean = false,
     iconBitmap: Bitmap? = null,
+    colorful: Boolean = false,
     highlight: IntRange? = null
 ) {
-    val view = androidx.compose.ui.platform.LocalView.current
     val palette = contrastColors()
     Row(
         modifier = Modifier
@@ -74,14 +73,10 @@ fun AppRow(
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = LocalIndication.current,
-                onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    onTap()
-                },
-                onLongClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    onLongPress()
-                },
+                // Feedback fires in the callers' Haptics.* calls (toggle-aware);
+                // firing here too would double-tick and bypass the haptics setting.
+                onClick = { onTap() },
+                onLongClick = { onLongPress() },
                 onLongClickLabel = "More options"
             )
             .semantics(mergeDescendants = true) {
@@ -101,7 +96,9 @@ fun AppRow(
                     bitmap = iconBitmap.asImageBitmap(),
                     contentDescription = null,
                     modifier = Modifier.size(24.dp),
-                    colorFilter = MonoFilter
+                    // Colourful mode keeps the icon's original palette; mono is a
+                    // draw-time filter, so the cached bitmap stays colour-accurate.
+                    colorFilter = if (colorful) null else MonoFilter
                 )
             } else {
                 Spacer(modifier = Modifier.size(24.dp))
@@ -176,7 +173,9 @@ fun IconAppRow(
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     number: Int? = null,
+    colorfulIcons: Boolean = false,
     highlight: IntRange? = null,
+    hapticsEnabled: Boolean = true,
     onSwipeFavorite: (() -> Unit)? = null,
     onSwipeInfo: (() -> Unit)? = null
 ) {
@@ -197,6 +196,7 @@ fun IconAppRow(
             number = number,
             showIcon = showIcons,
             iconBitmap = bitmap,
+            colorful = colorfulIcons,
             highlight = highlight
         )
         return
@@ -207,11 +207,11 @@ fun IconAppRow(
         confirmValueChange = { value ->
             when (value) {
                 SwipeToDismissBoxValue.StartToEnd -> {
-                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    Haptics.tap(view, hapticsEnabled)
                     onSwipeFavorite?.invoke()
                 }
                 SwipeToDismissBoxValue.EndToStart -> {
-                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    Haptics.tap(view, hapticsEnabled)
                     onSwipeInfo?.invoke()
                 }
                 SwipeToDismissBoxValue.Settled -> {}
@@ -258,6 +258,7 @@ fun IconAppRow(
                     number = number,
                     showIcon = showIcons,
                     iconBitmap = bitmap,
+                    colorful = colorfulIcons,
                     highlight = highlight
                 )
             }

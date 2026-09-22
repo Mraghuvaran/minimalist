@@ -11,10 +11,17 @@ import androidx.fragment.app.FragmentActivity
 object BiometricAuthHelper {
 
     fun isBiometricAvailable(context: Context): Boolean {
-        val manager = BiometricManager.from(context)
-        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-            BiometricManager.Authenticators.BIOMETRIC_WEAK
-        return manager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+        return try {
+            val manager = BiometricManager.from(context)
+            val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK
+            manager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+        } catch (_: Exception) {
+            // Called from composition (remember blocks): must never throw.
+            false
+        } catch (_: Error) {
+            false
+        }
     }
 
     fun authenticate(
@@ -57,6 +64,8 @@ object BiometricAuthHelper {
         try {
             prompt.authenticate(promptInfo)
         } catch (_: Exception) {
+            onFallbackToPin()
+        } catch (_: Error) {
             onFallbackToPin()
         }
     }

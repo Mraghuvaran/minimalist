@@ -76,7 +76,9 @@ fun FocusScreen(viewModel: LauncherViewModel) {
     val history by viewModel.focusHistory.collectAsState()
     var selectedMinutes by rememberSaveable { mutableStateOf(25) }
     var now by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
-    var hasDndAccess by remember { mutableStateOf(dnd.hasAccess()) }
+    // Rule 2: NotificationManager binder query — starts false and is filled by
+    // the resumed-lifecycle effect below instead of querying during composition.
+    var hasDndAccess by remember { mutableStateOf(false) }
     var notificationsEnabled by remember { mutableStateOf(true) }
     var uiError by remember { mutableStateOf<String?>(null) }
     var pendingStart by rememberSaveable { mutableStateOf(false) }
@@ -141,6 +143,19 @@ fun FocusScreen(viewModel: LauncherViewModel) {
     }
     LaunchedEffect(presets) {
         if (selectedMinutes !in presets && presets.isNotEmpty()) selectedMinutes = presets.first()
+    }
+    // Rotation during the notifications prompt recreates the Activity, so the
+    // permission callback is dropped (see MainActivity.droppedRelayResults).
+    // Reset pendingStart or the START button stays disabled forever.
+    LaunchedEffect(Unit) {
+        val activity = context.findFragmentActivity() as? com.minimalist.launcher.MainActivity
+            ?: return@LaunchedEffect
+        activity.droppedRelayResults.collect {
+            if (pendingStart) {
+                pendingStart = false
+                notificationsEnabled = areNotificationsEnabled()
+            }
+        }
     }
 
     val timer = stored ?: FocusTimer()

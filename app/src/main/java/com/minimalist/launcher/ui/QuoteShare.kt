@@ -52,6 +52,9 @@ suspend fun shareQuoteImage(context: Context, quote: String) {
         }
     } catch (e: Exception) {
         Log.w("MinimalistLauncher", "share quote failed: ${e.message}")
+    } catch (e: Error) {
+        // Bitmap/IO paths throw Errors (OOM) — rule 1: always catch both.
+        Log.w("MinimalistLauncher", "share quote failed: ${e.message}")
     }
 }
 
@@ -99,6 +102,10 @@ private fun renderQuoteBitmap(context: Context, quote: String): Bitmap? {
         canvas.drawText("— M I N I M A L I S T", w / 2f, h - 140f, caption)
         bmp
     } catch (e: Exception) {
+        Log.w("MinimalistLauncher", "render quote failed: ${e.message}")
+        null
+    } catch (e: Error) {
+        // 1080x1350 ARGB_8888 ≈ 5.7 MB: OOM lands here, not in the Exception catch.
         Log.w("MinimalistLauncher", "render quote failed: ${e.message}")
         null
     }

@@ -63,7 +63,7 @@ targetSdk 35). Single `app` module. Package `com.minimalist.launcher`.
   `view.performHapticFeedback` directly (bypasses the toggle). Internals use
   `VibrationEffect.createPredefined` on API 29+ (our minSdk) with a
   `performHapticFeedback` fallback; system-service lookups use `as?` + null.
-- Sounds via `UiSounds.pop/chime/thunk(context, enabled)` — Pixabay
+- Sounds via `UiSounds.pop/chime/thunk(context, enabled)` — Mixkit
   `res/raw` assets when present (`pop/chime/thunk.mp3`, resolved with
   `getIdentifier` so missing files fall back), else synthesized PCM. `pop` = tap micro-interaction (short downward sweep <100ms),
   `chime` = success hero (ascending E5→G5→C6 major arpeggio ~380ms),
@@ -73,7 +73,10 @@ targetSdk 35). Single `app` module. Package `com.minimalist.launcher`.
   with a haptic + visual and never carries meaning alone. `UiSounds` already skips silent/vibrate mode; callers only
   gate on the `soundsEnabled` toggle. Sounds use `USAGE_MEDIA` (follows the
   music volume users actually turn up — `SONIFICATION` was whisper-quiet on
-  some ROMs) with `MODE_STREAM` playback.
+  some ROMs) with `MODE_STREAM` playback. Current assets: Mixkit "Cool
+  interface click tone" / "Relaxing bell chime" / "Click error"
+  ([Mixkit License](https://mixkit.co/license/#sfxFree), commercial use,
+  no attribution).
 - New toggles: add `PrefKeys` boolean (default in the `Flow` mapping, not just
   UI), `LauncherPrefs.set*()`, ViewModel `StateFlow` + setter, and a
   `SettingsToggleRow`. Feel prefs (haptics/sounds) are device-local — keep

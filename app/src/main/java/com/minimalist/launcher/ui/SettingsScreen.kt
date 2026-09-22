@@ -63,6 +63,7 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
     val context = LocalContext.current
     val showHidden by viewModel.showHidden.collectAsState()
     val showIcons by viewModel.showIcons.collectAsState()
+    val colorfulIcons by viewModel.colourfulIcons.collectAsState()
     val hiddenSet by viewModel.hiddenSet.collectAsState()
     val lockedSet by viewModel.lockedSet.collectAsState()
     val pinHash by viewModel.pinHash.collectAsState()
@@ -81,14 +82,17 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
     val contrastLevel by viewModel.contrastLevel.collectAsState()
     val hapticsOn by viewModel.hapticsEnabled.collectAsState()
     val soundsOn by viewModel.soundsEnabled.collectAsState()
+    val focusMusicOn by viewModel.focusMusic.collectAsState()
 
     // Changing credentials invalidates any in-progress PIN replacement.
     var showSetPin by remember(pinHash) { mutableStateOf(false) }
     val authentication = rememberPinAuthentication(viewModel)
 
-    // P1: re-check usage access on every resume (was stuck after granting)
-    var usageGranted by remember { mutableStateOf(viewModel.hasUsageAccess()) }
+    // P1: re-check usage access on every resume (was stuck after granting).
+    // Rule 2: the AppOps query is binder IPC — it runs in effects, never in composition.
+    var usageGranted by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(Unit) { usageGranted = viewModel.hasUsageAccess() }
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_RESUME) usageGranted = viewModel.hasUsageAccess()
@@ -130,6 +134,13 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
     // API's random 32-bit codes crash FragmentActivity ("lower 16 bits").
     val mainActivity = remember(context) {
         context.findFragmentActivity() as? com.minimalist.launcher.MainActivity
+    }
+    // If the Activity was recreated mid-pick, this result's callback died with it:
+    // clear the saved pending ID so "Add home widget" cannot stay dead (and the
+    // allocated widget slot is released below).
+    LaunchedEffect(mainActivity) {
+        val activity = mainActivity ?: return@LaunchedEffect
+        activity.droppedRelayResults.collect { if (pendingWidgetId >= 0) finishWidget(false) }
     }
     fun launchConfig(intent: Intent) {
         if (mainActivity != null) {
@@ -274,7 +285,8 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "Small and monochrome, stored on device",
+                    if (colorfulIcons) "Small and full colour, stored on device"
+                    else "Small and monochrome, stored on device",
                     color = contrastColors().secondary,
                     fontSize = 13.sp,
                     maxLines = 1,
@@ -294,6 +306,14 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
                 )
             )
         }
+        HorizontalDivider(color = Hairline)
+
+        SettingsToggleRow(
+            title = "Colourful icons",
+            subtitle = if (colorfulIcons) "Original app colours" else "Desaturated monochrome",
+            checked = colorfulIcons,
+            onChecked = viewModel::setColourfulIcons
+        )
         HorizontalDivider(color = Hairline)
 
         SettingsToggleRow(
@@ -321,6 +341,14 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
                 // Little preview so the toggle itself feels alive.
                 if (it) UiSounds.pop(context, true)
             }
+        )
+        HorizontalDivider(color = Hairline)
+
+        SettingsToggleRow(
+            title = "Focus music",
+            subtitle = if (focusMusicOn) "Soft ambient loop while the timer runs" else "Silent sessions — bell only",
+            checked = focusMusicOn,
+            onChecked = viewModel::setFocusMusic
         )
         HorizontalDivider(color = Hairline)
 
@@ -474,7 +502,10 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
                     TextButton(
                         onClick = {
                             val next = focusPresets.toMutableList()
-                            next[idx] = (preset - 5).coerceAtLeast(1)
+                            val candidate = (preset - 5).coerceAtLeast(1)
+                            // Another preset may own this value; distinct() would
+                            // silently drop a row, so leave it unchanged instead.
+                            if (candidate !in next) next[idx] = candidate
                             viewModel.setFocusPresets(next)
                         },
                         modifier = Modifier.heightIn(min = 48.dp)
@@ -482,7 +513,8 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
                     TextButton(
                         onClick = {
                             val next = focusPresets.toMutableList()
-                            next[idx] = (preset + 5).coerceAtMost(180)
+                            val candidate = (preset + 5).coerceAtMost(180)
+                            if (candidate !in next) next[idx] = candidate
                             viewModel.setFocusPresets(next)
                         },
                         modifier = Modifier.heightIn(min = 48.dp)
@@ -549,7 +581,9 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
             )
         }
         if (!pinHash.isNullOrEmpty()) {
-            val hasHardware = remember(context) { BiometricAuthHelper.isBiometricAvailable(context) }
+            // Rule 2: biometric/binder query loads in an effect, not composition.
+            var hasHardware by remember(context) { mutableStateOf(false) }
+            LaunchedEffect(context) { hasHardware = BiometricAuthHelper.isBiometricAvailable(context) }
             if (hasHardware) {
                 Row(
                     modifier = Modifier

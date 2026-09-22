@@ -69,12 +69,14 @@ fun timeBlockForHour(hour: Int): String {
 
 fun setTorchMode(context: Context, on: Boolean): Boolean {
     return try {
-        val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return false
         val id = cm.cameraIdList.firstOrNull { camId ->
             try {
                 cm.getCameraCharacteristics(camId)
                     .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             } catch (_: Exception) {
+                false
+            } catch (_: Error) {
                 false
             }
         } ?: return false
@@ -82,14 +84,18 @@ fun setTorchMode(context: Context, on: Boolean): Boolean {
         true
     } catch (_: Exception) {
         false
+    } catch (_: Error) {
+        false
     }
 }
 
 fun readBatteryPct(context: Context): Int {
     return try {
-        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager ?: return -1
         bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
     } catch (_: Exception) {
+        -1
+    } catch (_: Error) {
         -1
     }
 }
@@ -107,6 +113,7 @@ fun openUsageAccessSettings(context: Context) {
             }
         )
     } catch (_: Exception) {
+    } catch (_: Error) {
     }
 }
 
@@ -118,6 +125,7 @@ fun openAppInfo(context: Context, packageName: String) {
         }
         context.startActivity(intent)
     } catch (_: Exception) {
+    } catch (_: Error) {
     }
 }
 
@@ -129,6 +137,7 @@ fun uninstallApp(context: Context, packageName: String) {
         }
         context.startActivity(intent)
     } catch (_: Exception) {
+    } catch (_: Error) {
     }
 }
 
@@ -146,7 +155,9 @@ fun openDefaultLauncherSettings(context: Context) {
                 }
             )
         } catch (_: Exception) {
+        } catch (_: Error) {
         }
+    } catch (_: Error) {
     }
 }
 
@@ -164,7 +175,9 @@ fun openClockApp(context: Context) {
             }
             context.startActivity(intent)
         } catch (_: Exception) {
+        } catch (_: Error) {
         }
+    } catch (_: Error) {
     }
 }
 
@@ -176,6 +189,7 @@ fun openCalendarApp(context: Context) {
         }
         context.startActivity(intent)
     } catch (_: Exception) {
+    } catch (_: Error) {
     }
 }
 
@@ -187,6 +201,7 @@ fun expandNotificationShade(context: Context) {
         val expands = statusbarManager.getMethod("expandNotificationsPanel")
         expands.invoke(sbservice)
     } catch (_: Exception) {
+    } catch (_: Error) {
     }
 }
 

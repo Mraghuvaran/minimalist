@@ -139,6 +139,11 @@ class AppIconCache(context: Context) {
                 }
                 fileFor(pkg, prev).delete()
                 legacyFileFor(pkg, prev).delete()
+            } else if (prev == null) {
+                // knownVersion is in-memory only, so after a process restart nobody
+                // remembers the previous updateTime — sweep the dir once per package
+                // or stale copies accumulate for every app update.
+                pruneStaleFiles(pkg, updateTime)
             }
             // Lazily create dir only on a real miss (avoids filesDir I/O on warm hits above).
             dir.mkdirs()
@@ -185,6 +190,34 @@ class AppIconCache(context: Context) {
 
     fun clearMemory() {
         memory.evictAll()
+    }
+
+    /**
+     * Deletes cached PNGs/TMPs for [pkg] whose embedded updateTime differs from
+     * [updateTime]. Matches both the sanitized and legacy raw-name schemes, and
+     * requires the version suffix to parse as a Long so a package whose safe name
+     * happens to prefix another's can never eat its files.
+     */
+    private fun pruneStaleFiles(pkg: String, updateTime: Long) {
+        try {
+            val safe = safeName(pkg)
+            dir.listFiles()?.forEach { f ->
+                val name = f.name
+                if (!name.endsWith(".png") && !name.endsWith(".tmp")) return@forEach
+                val base = name.substringBeforeLast('_')
+                if (base != safe && base != pkg) return@forEach
+                val version = name.substringAfterLast('_').substringBefore('.').toLongOrNull()
+                    ?: return@forEach
+                if (version == updateTime) return@forEach
+                try {
+                    f.delete()
+                } catch (_: Exception) {
+                } catch (_: Error) {
+                }
+            }
+        } catch (_: Exception) {
+        } catch (_: Error) {
+        }
     }
 
     private fun drawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap? {
