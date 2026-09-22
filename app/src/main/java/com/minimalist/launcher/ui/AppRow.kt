@@ -229,20 +229,30 @@ fun IconAppRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    "PIN",
-                    color = palette.tertiary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppFontFamily, letterSpacing = 2.sp)
-                )
-                Text(
-                    "INFO",
-                    color = palette.tertiary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppFontFamily, letterSpacing = 2.sp)
-                )
+                // Only advertise the action that actually exists for this row —
+                // a "PIN" hint over a row whose swipe is disabled lies to the user.
+                if (onSwipeFavorite != null) {
+                    Text(
+                        "PIN",
+                        color = palette.tertiary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppFontFamily, letterSpacing = 2.sp)
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+                if (onSwipeInfo != null) {
+                    Text(
+                        "INFO",
+                        color = palette.tertiary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppFontFamily, letterSpacing = 2.sp)
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
             }
         },
         content = {

@@ -383,6 +383,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // Home edge-rail → Drawer letter jump: one-shot request the Drawer consumes
+    // once its letter index is built (apps may still be loading).
+    private val _pendingLetter = MutableStateFlow<Char?>(null)
+    val pendingLetter: StateFlow<Char?> = _pendingLetter
+
+    fun requestLetterJump(letter: Char) {
+        _pendingLetter.value = letter
+        openScreen(LauncherScreen.DRAWER)
+    }
+
+    fun consumeLetterJump() {
+        _pendingLetter.value = null
+    }
+
     fun setShowHidden(show: Boolean) {
         _showHidden.value = show
     }

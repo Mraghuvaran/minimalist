@@ -212,6 +212,18 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
         }
     }
 
+    // Home rail may ask for a letter before this index exists (apps still loading);
+    // only consume the request once the jump actually happened.
+    val pendingLetter by viewModel.pendingLetter.collectAsState()
+    LaunchedEffect(pendingLetter, indexByLetter) {
+        val letter = pendingLetter ?: return@LaunchedEffect
+        if (indexByLetter.isEmpty()) return@LaunchedEffect
+        jumpToLetter(letter)
+        scrubLetter = letter
+        Haptics.tick(view, hapticsOn)
+        viewModel.consumeLetterJump()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()

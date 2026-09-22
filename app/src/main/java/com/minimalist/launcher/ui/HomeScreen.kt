@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -53,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -62,6 +65,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -274,6 +278,11 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val favorites by viewModel.favorites.collectAsState()
+    // Full app list feeds the home letter rail (jumps into the Drawer at a letter).
+    val allApps by viewModel.displayApps.collectAsState()
+    val railLetters = remember(allApps) {
+        allApps.map { sectionLetter(it.displayName) }.toSortedSet().toList()
+    }
     val hiddenSet by viewModel.hiddenSet.collectAsState()
     val lockedSet by viewModel.lockedSet.collectAsState()
     val favoriteSet by viewModel.favoriteSet.collectAsState()
@@ -411,7 +420,10 @@ fun HomeScreen(
                         },
                         onLongPress = { Haptics.longPress(view, hapticsOn); actionsTarget = app },
                         onSwipeFavorite = {
-                            viewModel.toggleFavorite(app.info.packageName, favoriteSet)
+                            // Pin-only on Home: swiping an already-pinned suggestion
+                            // must not silently unpin it.
+                            val pkg = app.info.packageName
+                            if (pkg !in favoriteSet) viewModel.toggleFavorite(pkg, favoriteSet)
                         },
                         onSwipeInfo = { openAppInfo(context, app.info.packageName) }
                     )
@@ -460,27 +472,112 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.weight(1f))
             } else {
                 Spacer(modifier = Modifier.height(16.dp))
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.Top
-                ) {
-                    itemsIndexed(favorites, key = { _, app -> app.info.packageName }) { index, app ->
-                        IconAppRow(
-                            app = app,
-                            showIcons = showIcons,
-                            colorfulIcons = colorfulIcons,
-                            hapticsEnabled = hapticsOn,
-                            iconCache = viewModel.iconCache,
-                            number = index + 1,
-                            onTap = {
-                                launchApp(app)
-                            },
-                            onLongPress = { Haptics.longPress(view, hapticsOn); actionsTarget = app },
-                            onSwipeFavorite = {
-                                viewModel.toggleFavorite(app.info.packageName, favoriteSet)
-                            },
-                            onSwipeInfo = { openAppInfo(context, app.info.packageName) }
-                        )
+                Box(modifier = Modifier.weight(1f)) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Top
+                    ) {
+                        itemsIndexed(favorites, key = { _, app -> app.info.packageName }) { index, app ->
+                            IconAppRow(
+                                app = app,
+                                showIcons = showIcons,
+                                colorfulIcons = colorfulIcons,
+                                hapticsEnabled = hapticsOn,
+                                iconCache = viewModel.iconCache,
+                                number = index + 1,
+                                onTap = {
+                                    launchApp(app)
+                                },
+                                onLongPress = { Haptics.longPress(view, hapticsOn); actionsTarget = app },
+                                // Home favorites are pinned by definition: a swipe must
+                                // never toggle them OFF (it removed apps users had pinned).
+                                // Unpin happens via long-press → favorites action.
+                                onSwipeFavorite = null,
+                                onSwipeInfo = { openAppInfo(context, app.info.packageName) }
+                            )
+                        }
+                    }
+
+                    // Home letter rail: drag along the edge (finger position maps to
+                    // a letter) or tap a letter — either way the Drawer opens at it.
+                    var scrubLetter by remember { mutableStateOf<Char?>(null) }
+                    LaunchedEffect(scrubLetter) {
+                        if (scrubLetter != null) {
+                            delay(900)
+                            scrubLetter = null
+                        }
+                    }
+                    var railHeightPx by remember { mutableStateOf(0f) }
+                    if (railLetters.size > 3) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxHeight()
+                                .padding(vertical = 12.dp)
+                                .onSizeChanged { railHeightPx = it.height.toFloat() }
+                                .pointerInput(railLetters, railHeightPx) {
+                                    detectVerticalDragGestures(
+                                        onVerticalDrag = { change, _ ->
+                                            val h = railHeightPx
+                                            if (h > 0f && railLetters.isNotEmpty()) {
+                                                val idx = ((change.position.y / h) * railLetters.size)
+                                                    .toInt()
+                                                    .coerceIn(0, railLetters.lastIndex)
+                                                val letter = railLetters[idx]
+                                                if (letter != scrubLetter) {
+                                                    scrubLetter = letter
+                                                    Haptics.tick(view, hapticsOn)
+                                                }
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            scrubLetter?.let { viewModel.requestLetterJump(it) }
+                                        },
+                                        onDragCancel = { scrubLetter = null }
+                                    )
+                                },
+                            verticalArrangement = Arrangement.SpaceEvenly,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            for (letter in railLetters) {
+                                Text(
+                                    text = letter.toString(),
+                                    color = if (letter == scrubLetter) contrastColors().primary
+                                    else contrastColors().tertiary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (letter == scrubLetter) FontWeight.Bold
+                                    else FontWeight.Medium,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .sizeIn(minWidth = 36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            Haptics.tick(view, hapticsOn)
+                                            viewModel.requestLetterJump(letter)
+                                        }
+                                        .semantics { contentDescription = "Jump to letter $letter" }
+                                        .padding(4.dp),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                    scrubLetter?.let { letter ->
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(112.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(androidx.compose.ui.graphics.Color(0xF00F0F0FL)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = letter.toString(),
+                                color = contrastColors().primary,
+                                fontSize = 56.sp,
+                                fontWeight = FontWeight.Light
+                            )
+                        }
                     }
                 }
             }
