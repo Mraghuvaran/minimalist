@@ -431,6 +431,39 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
+            // Search entry: tap to raise the keyboard and start writing letters.
+            // The drawer auto-focuses its field on entry, and both screens share
+            // the same query state, so results appear as soon as you type.
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(androidx.compose.ui.graphics.Color(0xFF0A0A0A))
+                    .clickable {
+                        Haptics.tap(view, hapticsOn)
+                        UiSounds.pop(context, soundsOn)
+                        viewModel.openScreen(LauncherScreen.DRAWER)
+                    }
+                    .padding(horizontal = 14.dp, vertical = 13.dp)
+                    .semantics { contentDescription = "Search apps by typing" },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = contrastColors().tertiary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Search apps…",
+                    color = contrastColors().tertiary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Light
+                )
+            }
+
             if (favorites.isEmpty()) {
                 Spacer(modifier = Modifier.height(24.dp))
                 Text(
