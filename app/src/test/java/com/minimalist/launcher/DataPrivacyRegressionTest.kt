@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.edit
 import com.minimalist.launcher.data.AppInfo
 import com.minimalist.launcher.data.BackupManager
 import com.minimalist.launcher.data.FavoriteOrder
+import com.minimalist.launcher.data.GridSize
 import com.minimalist.launcher.data.LauncherPrefs
 import com.minimalist.launcher.data.PrefKeys
 import com.minimalist.launcher.data.uniquePackageApps
@@ -249,6 +250,29 @@ class DataPrivacyRegressionTest {
         assertEquals(list, FavoriteOrder.move(list, "a", -5))
         assertEquals(list, FavoriteOrder.move(list, "zz", 1))
         assertEquals(list, FavoriteOrder.move(list, "a", 0))
+    }
+
+    // ---- Grid density -------------------------------------------------------
+
+    @Test
+    fun `grid size roundtrips through a backup`() = runTest {
+        val prefs = LauncherPrefs(FakeDataStore.store())
+        prefs.restoreAll(com.minimalist.launcher.data.BackupPayload(gridSize = "large"))
+        assertEquals(GridSize.LARGE, prefs.gridSize.first())
+        val parsed = BackupManager.parse(
+            BackupManager.export(prefs.backupSnapshot(), includePin = false)
+        )!!
+        assertEquals("large", parsed.gridSize)
+    }
+
+    @Test
+    fun `garbage or missing grid size in a backup falls back to default`() = runTest {
+        val prefs = LauncherPrefs(FakeDataStore.store())
+        prefs.restoreAll(BackupManager.parse("""{"v":2,"gridSize":"gigantic"}""")!!)
+        assertEquals(GridSize.DEFAULT, prefs.gridSize.first())
+        val bare = LauncherPrefs(FakeDataStore.store())
+        bare.restoreAll(BackupManager.parse("""{"v":2}""")!!)
+        assertEquals(GridSize.DEFAULT, bare.gridSize.first())
     }
 }
 

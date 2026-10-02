@@ -301,7 +301,14 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
                             },
                             onLongPress = { Haptics.longPress(view, hapticsOn); actionsTarget = app },
                             onSwipeFavorite = {
-                                viewModel.toggleFavorite(app.info.packageName, favoriteSet)
+                                // Pinned from a search → land on Home so the icon
+                                // is where it now lives (browse the A-Z list and it
+                                // just toggles in place).
+                                if (searching) {
+                                    viewModel.pinAndGoHome(app.info.packageName, favoriteSet)
+                                } else {
+                                    viewModel.toggleFavorite(app.info.packageName, favoriteSet)
+                                }
                             },
                             onSwipeInfo = { openAppInfo(context, app.info.packageName) }
                         )
@@ -589,7 +596,11 @@ fun DrawerScreen(viewModel: LauncherViewModel) {
             app = app,
             onDismiss = { actionsTarget = null },
             onFavorite = {
-                viewModel.toggleFavorite(app.info.packageName, favoriteSet)
+                if (searching) {
+                    viewModel.pinAndGoHome(app.info.packageName, favoriteSet)
+                } else {
+                    viewModel.toggleFavorite(app.info.packageName, favoriteSet)
+                }
                 actionsTarget = null
             },
             onHide = {

@@ -19,9 +19,9 @@ targetSdk 35). Single `app` module. Package `com.minimalist.launcher`.
 - `data/AppIconCache.kt` — memory LruCache + `filesDir/app_icons` disk cache,
   in-flight coalescing. Filenames are sanitized (`safeName`); legacy raw names
   are migrated on read.
-- `data/HomePager.kt` — pure, unit-tested paging math for the multi-page home
-  grid (`rowsFor`/`perPage`/`pageCount`/`page`). Pages are chunked from the flat
-  `FavoriteOrder` list, so no page ids are persisted and nothing migrates.
+- `data/GridSize.kt` — pure enum for the home grid tiers (Compact / Normal /
+  Large) plus `fromKey` round-tripping; no Android types, so it is unit-testable
+  and shared by prefs, backup, Settings, and `HomeScreen`.
 - `focus/` — timer state machine (`FocusTimer`, pure `tick()`), foreground
   `FocusService`, DND helpers, boot recovery (reboot *interrupts*, never
   completes, a session).
@@ -99,30 +99,48 @@ targetSdk 35). Single `app` module. Package `com.minimalist.launcher`.
 
 ## Home grid & gestures
 
-- The grid is a `HorizontalPager` (`PagedAppGrid` in `HomeScreen.kt`) of 4-column
-  pages sliced out of `viewModel.favorites`. A page holds exactly what the
-  measured grid height fits, so the grid never scrolls vertically and swipe-up
-  stays free for search.
-- `GRID_ROW_HEIGHT_DP` / `GRID_V_SPACING_DP` are single-sourced in
-  `HomeScreen.kt` because `HomePager.rowsFor()` derives apps-per-page from them —
-  drift means pages silently holding a row too many or few. Related: the page-dot
-  strip always keeps its 20dp height, since letting it collapse would shrink the
-  grid and could drop a row.
-- Horizontal page swipes and the outer `detectVerticalDragGestures` coexist:
-  the vertical detector only consumes when vertical movement dominates, so a
-  horizontal drag cancels it and reaches the pager. Keep new parent drag
-  detectors vertical-only.
+- Grid sizing lives in **`data/GridSize.kt`** — `GridSize(key, columns, iconDp,
+  rowHeightDp, vSpacingDp, hSpacingDp)` with `COMPACT` / `COMFORTABLE` (default)
+  / `LARGE`. It is a *pref* (`PrefKeys.GRID_SIZE`, backed up as an optional
+  `gridSize` field in `BackupPayload`), exposed as `viewModel.gridSize` and
+  picked in Settings via `SettingsSegmentedRow` (`ui/Common.kt`).
+- The home grid is one `LazyVerticalGrid` (`HomeAppGrid` in `HomeScreen.kt`,
+  `GridCells.Fixed(gridSize.columns)`) — **no pager, no page dots**; the whole
+  list scrolls and swiping sideways is never a thing. Every size in
+  `HomeAppIcon` / `PlaceholderIcon` is derived from the passed `gridSize`
+  (icon, press box, corners, lock badge, font) — do not hardcode dp there or a
+  tier change will desync.
+- One polling `LaunchedEffect` on an 85ms rhythm drives the "roll": it flips
+  `rolling` (icons swell via `Animatable`, staggered by index) and fires
+  `UiSounds.tick` + `Haptics.tick` **only when the scroll offset actually
+  changed**, so a resting finger is silent.
+- At the very top, further upward drag hands off to app search through the
+  `searchBridge` `NestedScrollConnection` (48dp of accumulated upward delta)
+  instead of dead-ending — keep it returning `Offset.Zero` so the drag dies in
+  place and the grid doesn't rubber-band.
 - Home: swipe up = app search drawer, swipe down = notifications on the left half
   / quick settings on the right half (needs `EXPAND_STATUS_BAR`), double tap =
   torch. Reflection-based shade calls need `catch (Exception)` **and**
   `catch (Error)`.
+- **Pin from search returns home**: `LauncherViewModel.pinAndGoHome(pkg, favs)`
+  adds via `prefs.addToSet` (not `toggleInSet`, so a double-tap can't unpin),
+  sets the one-shot `_pendingReveal`, then `openScreen(HOME)`. `HomeAppGrid`
+  consumes it (`LaunchedEffect(revealPkg)` keyed on the request only — it reads
+  `favorites` live), waits for the package to appear (DataStore is async), and
+  `animateScrollToItem`s to it. Call it only when `searching`; un-pinning and
+  browsing the A-Z list stay put with `toggleFavorite`.
+- Returning to Home must not flash the wallpaper: the activity is **not**
+  `stateNotNeeded`, and the manifest sets `resumeWhilePausing="true"` so the
+  launcher redraws before the closing app finishes its transition. Don't add
+  `stateNotNeeded` back.
 
 ## Verification
 
-- `./gradlew :app:testDebugUnitTest` — must stay green (77 tests; search,
-  backup, focus, PIN, privacy, home paging).
+- `./gradlew :app:testDebugUnitTest` — must stay green (74 tests; search,
+  backup, focus, PIN, privacy, grid size).
 - Install on a device with `adb install -r app-debug.apk`; smoke-test: long
   nonsense query (e.g. `zzzzzzzz`), app launch, PIN lock/unlock, focus
   start → complete, backup export/import, split shade (left swipe-down =
-  notifications, right = quick settings), and pin >8 apps then swipe between
-  pages (dots must move, no vertical grid scroll, swipe up still opens search).
+  notifications, right = quick settings), change Home grid size in Settings
+  (grid re-lays out immediately), and pin an app from a search (should land on
+  Home scrolled to the new icon).

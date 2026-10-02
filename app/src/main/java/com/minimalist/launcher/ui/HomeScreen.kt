@@ -32,8 +32,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -42,10 +42,12 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Lock
@@ -75,7 +77,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import com.minimalist.launcher.data.AppIconCache
-import com.minimalist.launcher.data.HomePager
+import com.minimalist.launcher.data.GridSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -94,7 +96,10 @@ import androidx.core.content.ContextCompat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -290,23 +295,21 @@ fun ClockHeader(
     }
 }
 
-// Home grid metrics. Row height and vertical spacing are single-sourced because
-// HomePager.rowsFor() derives the apps-per-page count from them: if either drifts
-// from the LazyVerticalGrid below, pages silently hold a row too many or few.
-private const val GRID_ROW_HEIGHT_DP = 68f
-private const val GRID_V_SPACING_DP = 16f
-private const val GRID_H_SPACING_DP = 12
-private const val PAGE_DOTS_STRIP_DP = 20
+// Home grid metrics live in `GridSize` (data/GridSize.kt): the tier owns columns,
+// icon size, row height and spacing, so the grid and the icons it draws can never
+// drift apart. Change a tier there, not here.
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeAppIcon(
     app: DisplayApp,
+    gridSize: GridSize,
     iconCache: AppIconCache,
     colorfulIcons: Boolean,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     index: Int = 0,
+    rolling: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var bitmap by remember(app.info.packageName, app.info.updateTime) {
@@ -371,14 +374,40 @@ fun HomeAppIcon(
         label = "pressRotation"
     )
 
+    // 3. Roll swell: while the grid is being rolled, every icon puffs up and leans,
+    //    rippling along the row. Stops the instant the finger lifts. Reads inside
+    //    graphicsLayer (below) so the swell never recomposes the grid.
+    val swell = remember { Animatable(1f) }
+    LaunchedEffect(rolling, index) {
+        if (rolling) {
+            // Staggered so the swell travels instead of popping as one block.
+            delay((index.coerceAtMost(8) * 22L))
+            swell.animateTo(
+                targetValue = 1.16f,
+                animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
+            )
+        } else {
+            swell.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.5f,
+                    stiffness = Spring.StiffnessLow
+                )
+            )
+        }
+    }
+
+    val iconDp = gridSize.iconDp
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = GRID_ROW_HEIGHT_DP.dp)
+            .heightIn(min = gridSize.rowHeightDp.dp)
             .graphicsLayer {
-                scaleX = entranceScale.value * pressScale
-                scaleY = entranceScale.value * pressScale
-                rotationZ = pressRotation
+                val s = swell.value
+                scaleX = entranceScale.value * pressScale * s
+                scaleY = entranceScale.value * pressScale * s
+                rotationZ = pressRotation + (s - 1f) * tiltDegrees * 0.8f
                 alpha = entranceAlpha.value
             }
             .clip(RoundedCornerShape(18.dp))
@@ -400,8 +429,8 @@ fun HomeAppIcon(
     ) {
         Box(
             modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .size(gridSize.iconBoxDp.dp)
+                .clip(RoundedCornerShape((iconDp * 0.33f).dp))
                 .background(
                     if (isPressed) androidx.compose.ui.graphics.Color(0x22FFFFFF)
                     else androidx.compose.ui.graphics.Color.Transparent
@@ -424,15 +453,15 @@ fun HomeAppIcon(
                         bitmap = imageBitmap,
                         contentDescription = null,
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(12.dp)),
+                            .size(iconDp.dp)
+                            .clip(RoundedCornerShape((iconDp * 0.25f).dp)),
                         colorFilter = if (colorfulIcons) null else MonoFilter
                     )
                 } else {
-                    PlaceholderIcon(app.displayName, palette.primary)
+                    PlaceholderIcon(app.displayName, palette.primary, iconDp)
                 }
             } else {
-                PlaceholderIcon(app.displayName, palette.primary)
+                PlaceholderIcon(app.displayName, palette.primary, iconDp)
             }
 
             if (isLocked) {
@@ -440,8 +469,8 @@ fun HomeAppIcon(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(2.dp)
-                        .size(16.dp)
-                        .clip(RoundedCornerShape(5.dp))
+                        .size((iconDp * 0.34f).dp)
+                        .clip(RoundedCornerShape((iconDp * 0.12f).dp))
                         .background(androidx.compose.ui.graphics.Color(0xE6000000)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -449,7 +478,7 @@ fun HomeAppIcon(
                         imageVector = Icons.Filled.Lock,
                         contentDescription = null,
                         tint = palette.primary,
-                        modifier = Modifier.size(10.dp)
+                        modifier = Modifier.size((iconDp * 0.21f).dp)
                     )
                 }
             }
@@ -458,7 +487,11 @@ fun HomeAppIcon(
 }
 
 @Composable
-private fun PlaceholderIcon(name: String, tint: androidx.compose.ui.graphics.Color) {
+private fun PlaceholderIcon(
+    name: String,
+    tint: androidx.compose.ui.graphics.Color,
+    iconDp: Int = 48
+) {
     val playfulColors = remember {
         listOf(
             androidx.compose.ui.graphics.Color(0xFF1E293B), // slate
@@ -477,132 +510,159 @@ private fun PlaceholderIcon(name: String, tint: androidx.compose.ui.graphics.Col
     }
     Box(
         modifier = Modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .size(iconDp.dp)
+            .clip(RoundedCornerShape((iconDp * 0.29f).dp))
             .background(bgColor),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = name.firstOrNull()?.uppercase() ?: "",
             color = tint,
-            fontSize = 22.sp,
+            fontSize = (iconDp * 0.46f).sp,
             fontWeight = FontWeight.SemiBold
         )
     }
 }
 
 /**
- * The home app grid, paged horizontally.
+ * The home app grid: one scrolling grid whose density comes from the user's
+ * [GridSize] pick. More apps at a glance is bought with icon size, not with
+ * sideways paging.
  *
- * Pages are derived from the flat favourites list, so nothing new is persisted
- * and an app stays on its page until it is reordered or removed. A page is sized
- * to exactly what the measured grid height can show, which means the grid never
- * needs to scroll vertically — leaving swipe-up for app search free.
+ * Two extras ride on the scroll:
+ * - a soft tick (sound + haptic) per [SCROLL_TICK_MS] while the finger is down,
+ *   matching the icons puffing up, so a roll feels like rolling.
+ * - once the grid is at its very top, pulling further up hands off to app search
+ *   instead of dead-ending, so the swipe-up gesture survives a long grid.
  */
 @Composable
-private fun PagedAppGrid(
+private fun HomeAppGrid(
     favorites: List<DisplayApp>,
+    gridSize: GridSize,
     iconCache: AppIconCache,
     colorfulIcons: Boolean,
     hapticsOn: Boolean,
+    soundsOn: Boolean,
     onTap: (DisplayApp) -> Unit,
     onLongPress: (DisplayApp) -> Unit,
+    onSearch: () -> Unit,
+    revealPkg: String? = null,
+    onRevealed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val context = LocalContext.current
     val density = LocalDensity.current
-    // Measured, not BoxWithConstraints: the dot strip below needs the row count
-    // in the *outer* Column scope, and onSizeChanged fires before the first draw,
-    // so the pager never paints a page count derived from a 0dp height.
-    var gridHeightDp by remember { mutableStateOf(0f) }
-    val rows = HomePager.rowsFor(gridHeightDp, GRID_ROW_HEIGHT_DP, GRID_V_SPACING_DP)
-    val perPage = HomePager.perPage(rows)
-    val pageCount = HomePager.pageCount(favorites.size, perPage)
-    val pagerState = rememberPagerState(initialPage = 0) { pageCount }
-
-    // One tick per settled page (not per frame): emit only when the fling stops.
-    var lastSettledPage by remember { mutableStateOf(0) }
-    LaunchedEffect(pagerState) {
-        snapshotFlow { if (pagerState.isScrollInProgress) -1 else pagerState.currentPage }
-            .collect { page ->
-                if (page >= 0 && page != lastSettledPage) {
-                    lastSettledPage = page
-                    Haptics.tick(view, hapticsOn)
-                }
-            }
+    val gridState = rememberLazyGridState()
+    var rolling by remember { mutableStateOf(false) }
+    val rowStridePx = remember(density, gridSize) {
+        with(density) { (gridSize.rowHeightDp + gridSize.vSpacingDp).dp.toPx() }
     }
 
-    Column(modifier = modifier) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier
-                .weight(1f)
-                .onSizeChanged { gridHeightDp = with(density) { it.height.toDp() }.value },
-            pageSpacing = 8.dp
-        ) { page ->
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(HomePager.COLUMNS),
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(GRID_V_SPACING_DP.dp),
-                horizontalArrangement = Arrangement.spacedBy(GRID_H_SPACING_DP.dp)
-            ) {
-                itemsIndexed(
-                    HomePager.page(favorites, page, perPage),
-                    key = { _, app -> app.info.packageName }
-                ) { index, app ->
-                    HomeAppIcon(
-                        app = app,
-                        iconCache = iconCache,
-                        colorfulIcons = colorfulIcons,
-                        index = index,
-                        onTap = { onTap(app) },
-                        onLongPress = { onLongPress(app) }
-                    )
-                }
+    // Single polling loop on the SCROLL_TICK_MS rhythm: it detects the gesture
+    // starting/ending, flips `rolling` for the swell, and ticks only when the grid
+    // actually moved (so a resting finger or an end-of-list bounce stays quiet).
+    // Reading state here rather than in composition keeps scrolling from
+    // recomposing the grid.
+    LaunchedEffect(gridState, gridSize, soundsOn, hapticsOn) {
+        var wasRolling = false
+        var lastPos = 0f
+        while (true) {
+            delay(SCROLL_TICK_MS)
+            val isRolling = gridState.isScrollInProgress
+            val pos = gridState.firstVisibleItemIndex * rowStridePx +
+                gridState.firstVisibleItemScrollOffset
+            if (isRolling != wasRolling) {
+                wasRolling = isRolling
+                rolling = isRolling
+                lastPos = pos
+                continue
+            }
+            // A tick must mean "the grid actually moved", so a finger resting on a
+            // short list (or a bounce at the end) stays quiet.
+            if (isRolling && pos != lastPos) {
+                lastPos = pos
+                UiSounds.tick(context, soundsOn)
+                Haptics.tick(view, hapticsOn)
             }
         }
-        HomePageDots(
-            pageCount = pageCount,
-            currentPage = pagerState.currentPage,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
     }
-}
 
-/**
- * Page indicator. The strip keeps its height even with a single page: letting it
- * collapse would shrink the grid by its own height, which can drop a row and
- * shove four apps onto the next page.
- */
-@Composable
-private fun HomePageDots(
-    pageCount: Int,
-    currentPage: Int,
-    modifier: Modifier = Modifier
-) {
-    val active = contrastColors().primary
-    val idle = contrastColors().tertiary.copy(alpha = 0.35f)
-    Row(
-        modifier = modifier.height(PAGE_DOTS_STRIP_DP.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically
+    // A pin made from the Drawer lands at the end of the order, usually off-screen.
+    // Wait for the new package to reach `favorites` (DataStore round-trip is async),
+    // scroll it into view — the polling loop above turns that into a swell + ticks —
+    // then clear the one-shot request. Bounded so a package that never appears
+    // (filtered out, removed again) can't wedge the effect forever.
+    // Keyed only on the request: `favorites` is read live each pass, so a list
+    // update refreshes the lookup without cancelling the running scroll.
+    LaunchedEffect(revealPkg) {
+        val pkg = revealPkg ?: return@LaunchedEffect
+        var index = -1
+        var attempts = 0
+        while (index < 0 && attempts < 60) {
+            index = favorites.indexOfFirst { it.info.packageName == pkg }
+            if (index < 0) {
+                delay(25)
+                attempts++
+            }
+        }
+        if (index >= 0) {
+            gridState.animateScrollToItem(index)
+            Haptics.tick(view, hapticsOn)
+            UiSounds.chime(context, soundsOn)
+        }
+        onRevealed()
+    }
+
+    // Pull-up at the top edge is app search, not a dead end.
+    val searchSlopPx = remember(density) { with(density) { 48.dp.toPx() } }
+    val searchBridge = remember(onSearch) {
+        object : NestedScrollConnection {
+            private var pending = 0f
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y >= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
+                    pending = 0f
+                    return Offset.Zero
+                }
+                pending -= available.y
+                if (pending >= searchSlopPx) {
+                    pending = 0f
+                    onSearch()
+                }
+                return Offset.Zero // the grid is already at the top: let the drag die here
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity = Velocity.Zero
+        }
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(gridSize.columns),
+        state = gridState,
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(searchBridge),
+        verticalArrangement = Arrangement.spacedBy(gridSize.vSpacingDp.dp),
+        horizontalArrangement = Arrangement.spacedBy(gridSize.hSpacingDp.dp)
     ) {
-        if (pageCount <= 1) return@Row
-        repeat(pageCount) { index ->
-            val width by animateDpAsState(
-                targetValue = if (index == currentPage) 14.dp else 5.dp,
-                label = "pageDotWidth"
-            )
-            Box(
-                modifier = Modifier
-                    .height(5.dp)
-                    .width(width)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(if (index == currentPage) active else idle)
+        itemsIndexed(favorites, key = { _, app -> app.info.packageName }) { index, app ->
+            HomeAppIcon(
+                app = app,
+                gridSize = gridSize,
+                iconCache = iconCache,
+                colorfulIcons = colorfulIcons,
+                index = index,
+                rolling = rolling,
+                onTap = { onTap(app) },
+                onLongPress = { onLongPress(app) }
             )
         }
     }
 }
+
+/** Rhythm of the scroll ticks. Fast enough to feel continuous, slow enough to stay an earcon. */
+private const val SCROLL_TICK_MS = 85L
 
 @Composable
 fun HomeScreen(
@@ -627,6 +687,8 @@ fun HomeScreen(
     val widgetId by viewModel.widgetId.collectAsState()
     val workHideSet by viewModel.workHide.collectAsState()
     val clock24h by viewModel.clock24h.collectAsState()
+    val gridSize by viewModel.gridSize.collectAsState()
+    val revealPkg by viewModel.pendingReveal.collectAsState()
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val hapticsOn by viewModel.hapticsEnabled.collectAsState()
@@ -763,6 +825,7 @@ fun HomeScreen(
                     suggested.take(4).forEachIndexed { idx, app ->
                         HomeAppIcon(
                             app = app,
+                            gridSize = gridSize,
                             iconCache = viewModel.iconCache,
                             colorfulIcons = colorfulIcons,
                             index = idx,
@@ -852,16 +915,21 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.weight(1f))
             } else {
                 Spacer(modifier = Modifier.height(16.dp))
-                PagedAppGrid(
+                HomeAppGrid(
                     favorites = favorites,
+                    gridSize = gridSize,
                     iconCache = viewModel.iconCache,
                     colorfulIcons = colorfulIcons,
                     hapticsOn = hapticsOn,
+                    soundsOn = soundsOn,
                     onTap = { app -> launchApp(app) },
                     onLongPress = { app ->
                         Haptics.longPress(view, hapticsOn)
                         actionsTarget = app
                     },
+                    onSearch = { viewModel.openScreen(LauncherScreen.DRAWER) },
+                    revealPkg = revealPkg,
+                    onRevealed = { viewModel.consumeReveal() },
                     modifier = Modifier.weight(1f)
                 )
             }

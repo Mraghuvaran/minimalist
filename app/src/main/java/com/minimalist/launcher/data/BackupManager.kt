@@ -25,7 +25,8 @@ data class BackupPayload(
     val clock24h: Boolean = true,
     val focusPresets: List<Int> = listOf(5, 15, 25, 50),
     val quoteHistory: List<String> = emptyList(),
-    val favoriteOrder: List<String> = emptyList()
+    val favoriteOrder: List<String> = emptyList(),
+    val gridSize: String = GridSize.DEFAULT.key
 )
 
 object BackupManager {
@@ -55,6 +56,7 @@ object BackupManager {
             .put("focusPresets", JSONArray(b.focusPresets))
             .put("quoteHistory", JSONArray(b.quoteHistory.takeLast(60)))
             .put("favoriteOrder", JSONArray(FavoriteOrder.ordered(b.favorites, b.favoriteOrder)))
+            .put("gridSize", GridSize.fromKey(b.gridSize).key)
         // PIN hash is brute-forceable (4-8 digits): only include on explicit opt-in.
         if (includePin && !b.pinHash.isNullOrBlank()) {
             o.put("pinHash", b.pinHash)
@@ -113,7 +115,8 @@ object BackupManager {
                 clock24h = o.optBoolean("clock24h", true),
                 focusPresets = presets.distinct().sorted().ifEmpty { listOf(5, 15, 25, 50) },
                 quoteHistory = history.takeLast(60),
-                favoriteOrder = jsonStringSet(o, "favoriteOrder").toList()
+                favoriteOrder = jsonStringSet(o, "favoriteOrder").toList(),
+                gridSize = GridSize.fromKey(o.optString("gridSize", "")).key
             )
         } catch (_: Exception) {
             null

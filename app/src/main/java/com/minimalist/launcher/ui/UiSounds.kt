@@ -24,6 +24,8 @@ import kotlin.math.sin
  * - pop: tap micro-interaction (short click).
  * - chime: success hero (focus complete, PIN set) — ascending, bright.
  * - thunk: error/blocked — descending, dull, always with on-screen text.
+ * - tick: continuous-scroll granularity (grid rolling) — near-silent, so it
+ *   can repeat at scroll cadence without ever becoming the main event.
  *
  * Playback is via [SoundPool] (right API for short UI sounds) with
  * `USAGE_MEDIA`, so it follows the music volume users actually turn up.
@@ -44,6 +46,10 @@ object UiSounds {
     private const val ASSET_POP = "pop"
     private const val ASSET_CHIME = "chime"
     private const val ASSET_THUNK = "thunk"
+    private const val ASSET_TICK = "tick"
+
+    /** Scroll ticks are beddable: they repeat, so they must sit well under the mix. */
+    private const val VOLUME_TICK = 0.32f
 
     private val lock = Any()
     private var soundPool: SoundPool? = null
@@ -73,6 +79,17 @@ object UiSounds {
         val second = warmTone(261.6, 240.0, ms = 220, decay = 11.0)
         normalize(mix(first, second))
     }
+    private val synthTick: ShortArray by lazy {
+        // Barely-there high click: tiny noise transient plus a fast tight sweep.
+        normalize(
+            mix(
+                noiseBurst(ms = 2, decay = 700.0),
+                sweep(freqFromHz = 2400.0, freqToHz = 1800.0, ms = 30, decay = 45.0, harmonicGain = 0.1f),
+                overlapMs = 1
+            ),
+            peak = 0.5f
+        )
+    }
 
     fun pop(context: Context, enabled: Boolean) =
         play(context, enabled, ASSET_POP, synthPop, "pop")
@@ -83,12 +100,17 @@ object UiSounds {
     fun thunk(context: Context, enabled: Boolean) =
         play(context, enabled, ASSET_THUNK, synthThunk, "thunk")
 
+    /** Scroll cadence only. Callers must rate-limit this; it is not a tap sound. */
+    fun tick(context: Context, enabled: Boolean) =
+        play(context, enabled, ASSET_TICK, synthTick, "tick", volume = VOLUME_TICK)
+
     private fun play(
         context: Context,
         enabled: Boolean,
         assetName: String,
         synthPcm: ShortArray,
-        name: String
+        name: String,
+        volume: Float = 1f
     ) {
         if (!enabled) {
             android.util.Log.d(TAG, "$name skipped: toggle off")
@@ -118,12 +140,12 @@ object UiSounds {
             return
         }
         // Prefer the Pixabay asset; fall back to synth while it loads or if absent.
-        if (playAsset(appContext, assetName, name)) return
-        playSynth(synthPcm, name)
+        if (playAsset(appContext, assetName, name, volume)) return
+        playSynth(synthPcm, name, volume)
     }
 
     /** @return true if the asset played. */
-    private fun playAsset(appContext: Context, assetName: String, name: String): Boolean {
+    private fun playAsset(appContext: Context, assetName: String, name: String, volume: Float): Boolean {
         try {
             val pool = pool(appContext) ?: return false
             val sampleId = synchronized(lock) {
@@ -148,7 +170,7 @@ object UiSounds {
             }
             if (sampleId == 0 || !synchronized(lock) { sampleId in loadedSamples }) return false
             val streamId = try {
-                pool.play(sampleId, 1f, 1f, 1, 0, 1f)
+                pool.play(sampleId, volume, volume, 1, 0, 1f)
             } catch (_: Exception) { 0 } catch (_: Error) { 0 }
             if (streamId == 0) return false
             android.util.Log.d(TAG, "$name playing asset")
@@ -303,8 +325,13 @@ object UiSounds {
         }
     }
 
-    private fun playSynth(pcm: ShortArray, name: String) {
+    private fun playSynth(pcm: ShortArray, name: String, volume: Float) {
         if (pcm.isEmpty()) return
+        // Scale once, up front: writing full-volume frames and hoping the mixer
+        // behaves would make scroll ticks as loud as taps.
+        val out = if (volume >= 0.999f) pcm else ShortArray(pcm.size) { i ->
+            (pcm[i] * volume).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
         Thread({
             try {
                 val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -322,7 +349,7 @@ object UiSounds {
                                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                                 .build()
                         )
-                        .setBufferSizeInBytes(pcm.size * 2)
+                        .setBufferSizeInBytes(out.size * 2)
                         .setTransferMode(AudioTrack.MODE_STREAM)
                         .build()
                 } else {
@@ -332,7 +359,7 @@ object UiSounds {
                         SAMPLE_RATE,
                         AudioFormat.CHANNEL_OUT_MONO,
                         AudioFormat.ENCODING_PCM_16BIT,
-                        pcm.size * 2,
+                        out.size * 2,
                         AudioTrack.MODE_STATIC
                     )
                 }
@@ -342,8 +369,8 @@ object UiSounds {
                         return@Thread
                     }
                     track.play()
-                    val written = track.write(pcm, 0, pcm.size)
-                    android.util.Log.d(TAG, "$name playing synth: frames=${pcm.size} written=$written")
+                    val written = track.write(out, 0, out.size)
+                    android.util.Log.d(TAG, "$name playing synth: frames=${out.size} written=$written")
                     // Block only this throwaway thread until the blip finishes.
                     Thread.sleep((pcm.size * 1000L / SAMPLE_RATE) + 60L)
                     track.stop()

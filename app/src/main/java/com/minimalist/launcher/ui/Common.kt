@@ -8,12 +8,17 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Switch
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -234,6 +239,89 @@ fun minimalSwitchColors() = SwitchDefaults.colors(
     uncheckedThumbColor = contrastColors().secondary,
     uncheckedBorderColor = Color.Transparent
 )
+
+/**
+ * Explicit multi-choice setting (e.g. grid density). All options are visible at
+ * once rather than cycling behind a single button, because "how many icons fit"
+ * is a visual choice: you want to see the options side by side. Selected option
+ * is filled and reads as primary; the rest are quiet outlines. Every segment is
+ * at least 48dp tall so it stays tappable.
+ */
+@Composable
+fun SettingsSegmentedRow(
+    title: String,
+    subtitle: String,
+    options: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp)
+    ) {
+        Text(
+            title,
+            color = contrastColors().primary,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Light,
+            style = MaterialTheme.typography.titleMedium.copy(fontFamily = AppFontFamily, lineHeight = 22.sp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            subtitle,
+            color = contrastColors().secondary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Light,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = AppFontFamily, lineHeight = 18.sp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEachIndexed { index, label ->
+                val isSelected = index == selected
+                OutlinedButton(
+                    onClick = { onSelect(index) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) contrastColors().primary else Hairline
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (isSelected) {
+                            contrastColors().primary.copy(alpha = 0.14f)
+                        } else {
+                            Color.Transparent
+                        },
+                        contentColor = if (isSelected) {
+                            contrastColors().primary
+                        } else {
+                            contrastColors().secondary
+                        }
+                    ),
+                    contentPadding = PaddingValues(horizontal = 4.dp)
+                ) {
+                    Text(
+                        label,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Light,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun SettingsToggleRow(

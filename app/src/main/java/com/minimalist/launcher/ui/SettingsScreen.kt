@@ -37,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import com.minimalist.launcher.data.GridSize
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,6 +63,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(viewModel: LauncherViewModel) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val gridSize by viewModel.gridSize.collectAsState()
     val showHidden by viewModel.showHidden.collectAsState()
     val showIcons by viewModel.showIcons.collectAsState()
     val colorfulIcons by viewModel.colourfulIcons.collectAsState()
@@ -313,6 +317,18 @@ fun SettingsScreen(viewModel: LauncherViewModel) {
             subtitle = if (colorfulIcons) "Original app colours" else "Desaturated monochrome",
             checked = colorfulIcons,
             onChecked = viewModel::setColourfulIcons
+        )
+        HorizontalDivider(color = Hairline)
+
+        SettingsSegmentedRow(
+            title = "Home grid size",
+            subtitle = "${gridSize.columns} icons per row · ${gridSize.iconDp}dp icons",
+            options = GridSize.entries.map { it.label },
+            selected = GridSize.entries.indexOf(gridSize),
+            onSelect = {
+                Haptics.tap(view, hapticsOn)
+                viewModel.setGridSize(GridSize.entries[it])
+            }
         )
         HorizontalDivider(color = Hairline)
 

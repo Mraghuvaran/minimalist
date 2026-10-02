@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.minimalist.launcher.data.AppInfo
 import com.minimalist.launcher.data.AppIconCache
 import com.minimalist.launcher.data.BackupManager
+import com.minimalist.launcher.data.GridSize
 import com.minimalist.launcher.data.LauncherPrefs
 import com.minimalist.launcher.data.LauncherRepository
 import com.minimalist.launcher.data.PrefKeys
@@ -397,6 +398,38 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _pendingLetter.value = null
     }
 
+    // Drawer → Home pin: one-shot request naming the package just pinned. Home
+    // consumes it to scroll the new icon into view, since a fresh pin lands at the
+    // end of the order and is usually off-screen. Set only when we actually added
+    // something, so un-pinning never yanks the user home.
+    private val _pendingReveal = MutableStateFlow<String?>(null)
+    val pendingReveal: StateFlow<String?> = _pendingReveal
+
+    fun revealPkg(pkg: String) {
+        _pendingReveal.value = pkg
+    }
+
+    fun consumeReveal() {
+        _pendingReveal.value = null
+    }
+
+    /**
+     * Pin straight from the Drawer and bounce back to Home.
+     *
+     * Without the navigation the pin is invisible: the app joins the home grid
+     * behind the Drawer, the search query stays, and it looks like nothing
+     * happened. Removals keep the user where they are (that is a tidying action,
+     * not a navigation intent).
+     */
+    fun pinAndGoHome(pkg: String, currentFavs: Set<String>) {
+        if (currentFavs.contains(pkg)) return
+        viewModelScope.launch {
+            prefs.addToSet(PrefKeys.FAVORITES, pkg)
+            revealPkg(pkg)
+            openScreen(LauncherScreen.HOME)
+        }
+    }
+
     fun setShowHidden(show: Boolean) {
         _showHidden.value = show
     }
@@ -495,6 +528,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefs.setContrastLevel(level)
         }
+    }
+
+    /** Home grid density. Settings owns the choice; the grid just renders it. */
+    val gridSize: StateFlow<GridSize> = prefs.gridSize
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GridSize.DEFAULT)
+
+    fun setGridSize(size: GridSize) {
+        viewModelScope.launch { prefs.setGridSize(size) }
     }
 
     fun setHapticsEnabled(enabled: Boolean) {

@@ -48,6 +48,7 @@ object PrefKeys {
     val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
     val SOUNDS_ENABLED = booleanPreferencesKey("sounds_enabled")
     val FOCUS_MUSIC = booleanPreferencesKey("focus_music")
+    val GRID_SIZE = stringPreferencesKey("grid_size_v1")
 }
 
 class LauncherPrefs internal constructor(private val store: DataStore<Preferences>) {
@@ -84,7 +85,8 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
         clock24h = p[PrefKeys.CLOCK_24H] ?: true,
         focusPresets = decodeIntList(p[PrefKeys.FOCUS_PRESETS]) ?: listOf(5, 15, 25, 50),
         quoteHistory = p[PrefKeys.QUOTE_HISTORY]?.lines()?.filter { it.isNotBlank() } ?: emptyList(),
-        favoriteOrder = decodeStringList(p[PrefKeys.FAVORITE_ORDER])
+        favoriteOrder = decodeStringList(p[PrefKeys.FAVORITE_ORDER]),
+        gridSize = GridSize.fromKey(p[PrefKeys.GRID_SIZE]).key
     )
 
     val favorites: Flow<Set<String>> = store.data
@@ -178,6 +180,10 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
     val pinSalt: Flow<String?> = store.data
         .map { it[PrefKeys.PIN_SALT] }
 
+    /** Home grid density; unknown keys fall back to [GridSize.DEFAULT]. */
+    val gridSize: Flow<GridSize> = store.data
+        .map { GridSize.fromKey(it[PrefKeys.GRID_SIZE]) }
+
     suspend fun registerOpen(today: String): Int {
         var count = 0
         store.edit { prefs ->
@@ -207,6 +213,14 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
         store.edit { prefs ->
             val stored = prefs[key] ?: emptySet()
             prefs[key] = if (stored.contains(pkg)) stored - pkg else stored + pkg
+        }
+    }
+
+    /** Idempotent add. [toggleInSet] would need the caller to know the prior state. */
+    suspend fun addToSet(key: Preferences.Key<Set<String>>, pkg: String) {
+        store.edit { prefs ->
+            val stored = prefs[key] ?: emptySet()
+            if (pkg !in stored) prefs[key] = stored + pkg
         }
     }
 
@@ -377,6 +391,7 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
                 .filter { it.isNotBlank() }.takeLast(60).joinToString("\n")
             prefs[PrefKeys.FAVORITE_ORDER] = FavoriteOrder.ordered(b.favorites, b.favoriteOrder)
                 .joinToString("\u0001")
+            prefs[PrefKeys.GRID_SIZE] = GridSize.fromKey(b.gridSize).key
             // Missing credentials preserve the current pair. A legacy unsalted hash MUST
             // remove any previous salt; an orphan salt must never alter the current PIN.
             if (!b.pinHash.isNullOrBlank()) {
@@ -473,6 +488,12 @@ class LauncherPrefs internal constructor(private val store: DataStore<Preference
     suspend fun setFavoriteOrder(order: List<String>) {
         store.edit { prefs ->
             prefs[PrefKeys.FAVORITE_ORDER] = order.joinToString("\u0001")
+        }
+    }
+
+    suspend fun setGridSize(size: GridSize) {
+        store.edit { prefs ->
+            prefs[PrefKeys.GRID_SIZE] = size.key
         }
     }
 
