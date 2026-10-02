@@ -205,6 +205,26 @@ fun expandNotificationShade(context: Context) {
     }
 }
 
+fun expandQuickSettings(context: Context) {
+    try {
+        @Suppress("WrongConstant")
+        val sbservice = context.getSystemService("statusbar")
+        val statusbarManager = Class.forName("android.app.StatusBarManager")
+        // Stock split-shade behaviour: right side opens quick settings.
+        // Fall back to notifications on ROMs without the settings panel API.
+        val method = try {
+            statusbarManager.getMethod("expandSettingsPanel")
+        } catch (_: Exception) {
+            statusbarManager.getMethod("expandNotificationsPanel")
+        } catch (_: Error) {
+            statusbarManager.getMethod("expandNotificationsPanel")
+        }
+        method.invoke(sbservice)
+    } catch (_: Exception) {
+    } catch (_: Error) {
+    }
+}
+
 @Composable
 fun minimalSwitchColors() = SwitchDefaults.colors(
     checkedTrackColor = contrastColors().primary,

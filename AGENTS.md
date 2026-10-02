@@ -19,6 +19,9 @@ targetSdk 35). Single `app` module. Package `com.minimalist.launcher`.
 - `data/AppIconCache.kt` — memory LruCache + `filesDir/app_icons` disk cache,
   in-flight coalescing. Filenames are sanitized (`safeName`); legacy raw names
   are migrated on read.
+- `data/HomePager.kt` — pure, unit-tested paging math for the multi-page home
+  grid (`rowsFor`/`perPage`/`pageCount`/`page`). Pages are chunked from the flat
+  `FavoriteOrder` list, so no page ids are persisted and nothing migrates.
 - `focus/` — timer state machine (`FocusTimer`, pure `tick()`), foreground
   `FocusService`, DND helpers, boot recovery (reboot *interrupts*, never
   completes, a session).
@@ -94,10 +97,32 @@ targetSdk 35). Single `app` module. Package `com.minimalist.launcher`.
   falls back to plain text if a range exceeds the display name — keep that
   guard if highlight logic changes.
 
+## Home grid & gestures
+
+- The grid is a `HorizontalPager` (`PagedAppGrid` in `HomeScreen.kt`) of 4-column
+  pages sliced out of `viewModel.favorites`. A page holds exactly what the
+  measured grid height fits, so the grid never scrolls vertically and swipe-up
+  stays free for search.
+- `GRID_ROW_HEIGHT_DP` / `GRID_V_SPACING_DP` are single-sourced in
+  `HomeScreen.kt` because `HomePager.rowsFor()` derives apps-per-page from them —
+  drift means pages silently holding a row too many or few. Related: the page-dot
+  strip always keeps its 20dp height, since letting it collapse would shrink the
+  grid and could drop a row.
+- Horizontal page swipes and the outer `detectVerticalDragGestures` coexist:
+  the vertical detector only consumes when vertical movement dominates, so a
+  horizontal drag cancels it and reaches the pager. Keep new parent drag
+  detectors vertical-only.
+- Home: swipe up = app search drawer, swipe down = notifications on the left half
+  / quick settings on the right half (needs `EXPAND_STATUS_BAR`), double tap =
+  torch. Reflection-based shade calls need `catch (Exception)` **and**
+  `catch (Error)`.
+
 ## Verification
 
-- `./gradlew :app:testDebugUnitTest` — must stay green (68 tests; search,
-  backup, focus, PIN, privacy regression).
+- `./gradlew :app:testDebugUnitTest` — must stay green (77 tests; search,
+  backup, focus, PIN, privacy, home paging).
 - Install on a device with `adb install -r app-debug.apk`; smoke-test: long
   nonsense query (e.g. `zzzzzzzz`), app launch, PIN lock/unlock, focus
-  start → complete, backup export/import.
+  start → complete, backup export/import, split shade (left swipe-down =
+  notifications, right = quick settings), and pin >8 apps then swipe between
+  pages (dots must move, no vertical grid scroll, swipe up still opens search).

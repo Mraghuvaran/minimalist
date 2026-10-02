@@ -3,8 +3,10 @@ package com.minimalist.launcher.ui
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -29,11 +31,24 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -52,16 +67,21 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
+import com.minimalist.launcher.data.AppIconCache
+import com.minimalist.launcher.data.HomePager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -270,6 +290,320 @@ fun ClockHeader(
     }
 }
 
+// Home grid metrics. Row height and vertical spacing are single-sourced because
+// HomePager.rowsFor() derives the apps-per-page count from them: if either drifts
+// from the LazyVerticalGrid below, pages silently hold a row too many or few.
+private const val GRID_ROW_HEIGHT_DP = 68f
+private const val GRID_V_SPACING_DP = 16f
+private const val GRID_H_SPACING_DP = 12
+private const val PAGE_DOTS_STRIP_DP = 20
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun HomeAppIcon(
+    app: DisplayApp,
+    iconCache: AppIconCache,
+    colorfulIcons: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+    index: Int = 0,
+    modifier: Modifier = Modifier
+) {
+    var bitmap by remember(app.info.packageName, app.info.updateTime) {
+        mutableStateOf<Bitmap?>(null)
+    }
+    LaunchedEffect(app.info.packageName, app.info.updateTime) {
+        if (bitmap == null) {
+            bitmap = try {
+                iconCache.loadIcon(app.info.packageName, app.info.updateTime)
+            } catch (_: Exception) {
+                null
+            } catch (_: Error) {
+                null
+            }
+        }
+    }
+
+    val palette = contrastColors()
+    val isLocked = app.isLocked
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    // 1. Staggered playful pop-in entrance animation
+    val entranceScale = remember { Animatable(0.4f) }
+    val entranceAlpha = remember { Animatable(0f) }
+    LaunchedEffect(app.info.packageName) {
+        delay((index * 35L).coerceAtMost(350L))
+        launch {
+            entranceAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 200)
+            )
+        }
+        entranceScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = 0.6f, // bouncy overshoot
+                stiffness = Spring.StiffnessMediumLow
+            )
+        )
+    }
+
+    // 2. Playful bouncy touch scale & dynamic tilt
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.84f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "pressScale"
+    )
+
+    val tiltDegrees = remember(app.info.packageName, index) {
+        if (index % 2 == 0) -5f else 5f
+    }
+    val pressRotation by animateFloatAsState(
+        targetValue = if (isPressed) tiltDegrees else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "pressRotation"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = GRID_ROW_HEIGHT_DP.dp)
+            .graphicsLayer {
+                scaleX = entranceScale.value * pressScale
+                scaleY = entranceScale.value * pressScale
+                rotationZ = pressRotation
+                alpha = entranceAlpha.value
+            }
+            .clip(RoundedCornerShape(18.dp))
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onTap,
+                onLongClick = onLongPress,
+                onLongClickLabel = "More options"
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = buildString {
+                    append(app.displayName)
+                    if (isLocked) append(", locked")
+                }
+                role = Role.Button
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(54.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    if (isPressed) androidx.compose.ui.graphics.Color(0x22FFFFFF)
+                    else androidx.compose.ui.graphics.Color.Transparent
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            val b = bitmap
+            if (b != null) {
+                val imageBitmap = remember(b) {
+                    try {
+                        b.asImageBitmap()
+                    } catch (_: Exception) {
+                        null
+                    } catch (_: Error) {
+                        null
+                    }
+                }
+                if (imageBitmap != null) {
+                    Image(
+                        bitmap = imageBitmap,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                        colorFilter = if (colorfulIcons) null else MonoFilter
+                    )
+                } else {
+                    PlaceholderIcon(app.displayName, palette.primary)
+                }
+            } else {
+                PlaceholderIcon(app.displayName, palette.primary)
+            }
+
+            if (isLocked) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(2.dp)
+                        .size(16.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(androidx.compose.ui.graphics.Color(0xE6000000)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = palette.primary,
+                        modifier = Modifier.size(10.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaceholderIcon(name: String, tint: androidx.compose.ui.graphics.Color) {
+    val playfulColors = remember {
+        listOf(
+            androidx.compose.ui.graphics.Color(0xFF1E293B), // slate
+            androidx.compose.ui.graphics.Color(0xFF311042), // deep violet
+            androidx.compose.ui.graphics.Color(0xFF133E2B), // emerald
+            androidx.compose.ui.graphics.Color(0xFF4A1525), // ruby wine
+            androidx.compose.ui.graphics.Color(0xFF43200A), // warm amber
+            androidx.compose.ui.graphics.Color(0xFF0F3942), // deep teal
+            androidx.compose.ui.graphics.Color(0xFF1E2652), // indigo
+            androidx.compose.ui.graphics.Color(0xFF3A1C3C)  // magenta night
+        )
+    }
+    val bgColor = remember(name) {
+        val hash = kotlin.math.abs(name.hashCode())
+        playfulColors[hash % playfulColors.size]
+    }
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bgColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = name.firstOrNull()?.uppercase() ?: "",
+            color = tint,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+/**
+ * The home app grid, paged horizontally.
+ *
+ * Pages are derived from the flat favourites list, so nothing new is persisted
+ * and an app stays on its page until it is reordered or removed. A page is sized
+ * to exactly what the measured grid height can show, which means the grid never
+ * needs to scroll vertically — leaving swipe-up for app search free.
+ */
+@Composable
+private fun PagedAppGrid(
+    favorites: List<DisplayApp>,
+    iconCache: AppIconCache,
+    colorfulIcons: Boolean,
+    hapticsOn: Boolean,
+    onTap: (DisplayApp) -> Unit,
+    onLongPress: (DisplayApp) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    // Measured, not BoxWithConstraints: the dot strip below needs the row count
+    // in the *outer* Column scope, and onSizeChanged fires before the first draw,
+    // so the pager never paints a page count derived from a 0dp height.
+    var gridHeightDp by remember { mutableStateOf(0f) }
+    val rows = HomePager.rowsFor(gridHeightDp, GRID_ROW_HEIGHT_DP, GRID_V_SPACING_DP)
+    val perPage = HomePager.perPage(rows)
+    val pageCount = HomePager.pageCount(favorites.size, perPage)
+    val pagerState = rememberPagerState(initialPage = 0) { pageCount }
+
+    // One tick per settled page (not per frame): emit only when the fling stops.
+    var lastSettledPage by remember { mutableStateOf(0) }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { if (pagerState.isScrollInProgress) -1 else pagerState.currentPage }
+            .collect { page ->
+                if (page >= 0 && page != lastSettledPage) {
+                    lastSettledPage = page
+                    Haptics.tick(view, hapticsOn)
+                }
+            }
+    }
+
+    Column(modifier = modifier) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .weight(1f)
+                .onSizeChanged { gridHeightDp = with(density) { it.height.toDp() }.value },
+            pageSpacing = 8.dp
+        ) { page ->
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(HomePager.COLUMNS),
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(GRID_V_SPACING_DP.dp),
+                horizontalArrangement = Arrangement.spacedBy(GRID_H_SPACING_DP.dp)
+            ) {
+                itemsIndexed(
+                    HomePager.page(favorites, page, perPage),
+                    key = { _, app -> app.info.packageName }
+                ) { index, app ->
+                    HomeAppIcon(
+                        app = app,
+                        iconCache = iconCache,
+                        colorfulIcons = colorfulIcons,
+                        index = index,
+                        onTap = { onTap(app) },
+                        onLongPress = { onLongPress(app) }
+                    )
+                }
+            }
+        }
+        HomePageDots(
+            pageCount = pageCount,
+            currentPage = pagerState.currentPage,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+    }
+}
+
+/**
+ * Page indicator. The strip keeps its height even with a single page: letting it
+ * collapse would shrink the grid by its own height, which can drop a row and
+ * shove four apps onto the next page.
+ */
+@Composable
+private fun HomePageDots(
+    pageCount: Int,
+    currentPage: Int,
+    modifier: Modifier = Modifier
+) {
+    val active = contrastColors().primary
+    val idle = contrastColors().tertiary.copy(alpha = 0.35f)
+    Row(
+        modifier = modifier.height(PAGE_DOTS_STRIP_DP.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (pageCount <= 1) return@Row
+        repeat(pageCount) { index ->
+            val width by animateDpAsState(
+                targetValue = if (index == currentPage) 14.dp else 5.dp,
+                label = "pageDotWidth"
+            )
+            Box(
+                modifier = Modifier
+                    .height(5.dp)
+                    .width(width)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(if (index == currentPage) active else idle)
+            )
+        }
+    }
+}
+
 @Composable
 fun HomeScreen(
     viewModel: LauncherViewModel,
@@ -278,11 +612,6 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val favorites by viewModel.favorites.collectAsState()
-    // Full app list feeds the home letter rail (jumps into the Drawer at a letter).
-    val allApps by viewModel.displayApps.collectAsState()
-    val railLetters = remember(allApps) {
-        allApps.map { sectionLetter(it.displayName) }.toSortedSet().toList()
-    }
     val hiddenSet by viewModel.hiddenSet.collectAsState()
     val lockedSet by viewModel.lockedSet.collectAsState()
     val favoriteSet by viewModel.favoriteSet.collectAsState()
@@ -349,30 +678,49 @@ fun HomeScreen(
 
     val density = LocalDensity.current
     val slopPx = remember(density) { with(density) { 48.dp.toPx() } }
+    var homeWidthPx by remember { mutableStateOf(0f) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .displayCutoutPadding()
+            .onSizeChanged { homeWidthPx = it.width.toFloat() }
             // P0: single gesture block — drag + double-tap coexist
             .pointerInput(torchOn) {
                 detectTapGestures(
                     onDoubleTap = { toggleTorch() }
                 )
             }
-            .pointerInput(slopPx) {
+            .pointerInput(slopPx, homeWidthPx, hapticsOn) {
                 var dragTotal = 0f
+                var dragStartX = -1f
+                var fired = false
                 detectVerticalDragGestures(
-                    onDragStart = { dragTotal = 0f },
+                    onDragStart = { offset ->
+                        dragTotal = 0f
+                        dragStartX = offset.x
+                        fired = false
+                    },
                     onVerticalDrag = { _, dragAmount ->
                         dragTotal += dragAmount
+                        if (fired) return@detectVerticalDragGestures
                         if (dragTotal < -slopPx) {
                             dragTotal = 0f
+                            fired = true
                             viewModel.openScreen(LauncherScreen.DRAWER)
                         } else if (dragTotal > slopPx) {
                             dragTotal = 0f
-                            expandNotificationShade(context)
+                            fired = true
+                            // Split shade: left half = notifications, right half = quick settings.
+                            // Falls back to notifications until first layout reports a width.
+                            Haptics.tick(view, hapticsOn)
+                            val half = homeWidthPx / 2f
+                            if (homeWidthPx <= 0f || dragStartX < half) {
+                                expandNotificationShade(context)
+                            } else {
+                                expandQuickSettings(context)
+                            }
                         }
                     }
                 )
@@ -407,26 +755,25 @@ fun HomeScreen(
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppFontFamily, letterSpacing = 2.sp),
                     maxLines = 1
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                for (app in suggested) {
-                    IconAppRow(
-                        app = app,
-                        showIcons = showIcons,
-                        colorfulIcons = colorfulIcons,
-                        hapticsEnabled = hapticsOn,
-                        iconCache = viewModel.iconCache,
-                        onTap = {
-                            launchApp(app)
-                        },
-                        onLongPress = { Haptics.longPress(view, hapticsOn); actionsTarget = app },
-                        onSwipeFavorite = {
-                            // Pin-only on Home: swiping an already-pinned suggestion
-                            // must not silently unpin it.
-                            val pkg = app.info.packageName
-                            if (pkg !in favoriteSet) viewModel.toggleFavorite(pkg, favoriteSet)
-                        },
-                        onSwipeInfo = { openAppInfo(context, app.info.packageName) }
-                    )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    suggested.take(4).forEachIndexed { idx, app ->
+                        HomeAppIcon(
+                            app = app,
+                            iconCache = viewModel.iconCache,
+                            colorfulIcons = colorfulIcons,
+                            index = idx,
+                            onTap = { launchApp(app) },
+                            onLongPress = {
+                                Haptics.longPress(view, hapticsOn)
+                                actionsTarget = app
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
@@ -505,114 +852,18 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.weight(1f))
             } else {
                 Spacer(modifier = Modifier.height(16.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.Top
-                    ) {
-                        itemsIndexed(favorites, key = { _, app -> app.info.packageName }) { index, app ->
-                            IconAppRow(
-                                app = app,
-                                showIcons = showIcons,
-                                colorfulIcons = colorfulIcons,
-                                hapticsEnabled = hapticsOn,
-                                iconCache = viewModel.iconCache,
-                                number = index + 1,
-                                onTap = {
-                                    launchApp(app)
-                                },
-                                onLongPress = { Haptics.longPress(view, hapticsOn); actionsTarget = app },
-                                // Home favorites are pinned by definition: a swipe must
-                                // never toggle them OFF (it removed apps users had pinned).
-                                // Unpin happens via long-press → favorites action.
-                                onSwipeFavorite = null,
-                                onSwipeInfo = { openAppInfo(context, app.info.packageName) }
-                            )
-                        }
-                    }
-
-                    // Home letter rail: drag along the edge (finger position maps to
-                    // a letter) or tap a letter — either way the Drawer opens at it.
-                    var scrubLetter by remember { mutableStateOf<Char?>(null) }
-                    LaunchedEffect(scrubLetter) {
-                        if (scrubLetter != null) {
-                            delay(900)
-                            scrubLetter = null
-                        }
-                    }
-                    var railHeightPx by remember { mutableStateOf(0f) }
-                    if (railLetters.size > 3) {
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .fillMaxHeight()
-                                .padding(vertical = 12.dp)
-                                .onSizeChanged { railHeightPx = it.height.toFloat() }
-                                .pointerInput(railLetters, railHeightPx) {
-                                    detectVerticalDragGestures(
-                                        onVerticalDrag = { change, _ ->
-                                            val h = railHeightPx
-                                            if (h > 0f && railLetters.isNotEmpty()) {
-                                                val idx = ((change.position.y / h) * railLetters.size)
-                                                    .toInt()
-                                                    .coerceIn(0, railLetters.lastIndex)
-                                                val letter = railLetters[idx]
-                                                if (letter != scrubLetter) {
-                                                    scrubLetter = letter
-                                                    Haptics.tick(view, hapticsOn)
-                                                }
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            scrubLetter?.let { viewModel.requestLetterJump(it) }
-                                        },
-                                        onDragCancel = { scrubLetter = null }
-                                    )
-                                },
-                            verticalArrangement = Arrangement.SpaceEvenly,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            for (letter in railLetters) {
-                                Text(
-                                    text = letter.toString(),
-                                    color = if (letter == scrubLetter) contrastColors().primary
-                                    else contrastColors().tertiary,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (letter == scrubLetter) FontWeight.Bold
-                                    else FontWeight.Medium,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .sizeIn(minWidth = 36.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            Haptics.tick(view, hapticsOn)
-                                            viewModel.requestLetterJump(letter)
-                                        }
-                                        .semantics { contentDescription = "Jump to letter $letter" }
-                                        .padding(4.dp),
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                    scrubLetter?.let { letter ->
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(112.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(androidx.compose.ui.graphics.Color(0xF00F0F0FL)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = letter.toString(),
-                                color = contrastColors().primary,
-                                fontSize = 56.sp,
-                                fontWeight = FontWeight.Light
-                            )
-                        }
-                    }
-                }
+                PagedAppGrid(
+                    favorites = favorites,
+                    iconCache = viewModel.iconCache,
+                    colorfulIcons = colorfulIcons,
+                    hapticsOn = hapticsOn,
+                    onTap = { app -> launchApp(app) },
+                    onLongPress = { app ->
+                        Haptics.longPress(view, hapticsOn)
+                        actionsTarget = app
+                    },
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             HorizontalDivider(color = Hairline, thickness = 1.dp)
