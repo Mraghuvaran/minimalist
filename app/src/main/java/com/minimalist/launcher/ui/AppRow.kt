@@ -233,7 +233,7 @@ fun IconAppRow(
                 // a "PIN" hint over a row whose swipe is disabled lies to the user.
                 if (onSwipeFavorite != null) {
                     Text(
-                        "PIN",
+                        if (app.isFavorite) "UNPIN" else "PIN",
                         color = palette.tertiary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,

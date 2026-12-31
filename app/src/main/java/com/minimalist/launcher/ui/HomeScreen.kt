@@ -198,7 +198,8 @@ fun ClockHeader(
                 fontSize = 72.sp,
                 lineHeight = 76.sp,
                 letterSpacing = (-0.5).sp,
-                fontWeight = FontWeight.Thin
+                fontWeight = FontWeight.Thin,
+                fontFeatureSettings = "tnum"
             ),
             maxLines = 1,
             softWrap = false,
@@ -1086,8 +1087,7 @@ fun HomeScreen(
 fun WidgetSlot(viewModel: LauncherViewModel, widgetId: Int) {
     val context = LocalContext.current
     // Rule 2: getAppWidgetInfo is a binder call — produceState, off the main thread.
-    var info by remember(widgetId) { mutableStateOf<android.appwidget.AppWidgetProviderInfo?>(null) }
-    androidx.compose.runtime.produceState<android.appwidget.AppWidgetProviderInfo?>(initialValue = null, key1 = widgetId) {
+    val info by androidx.compose.runtime.produceState<android.appwidget.AppWidgetProviderInfo?>(initialValue = null, key1 = widgetId) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 (context.getSystemService(Context.APPWIDGET_SERVICE) as? AppWidgetManager)

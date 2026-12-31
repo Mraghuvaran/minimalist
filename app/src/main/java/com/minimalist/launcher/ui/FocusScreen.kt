@@ -196,7 +196,7 @@ fun FocusScreen(viewModel: LauncherViewModel) {
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppFontFamily, letterSpacing = 2.sp))
         Text("%02d:%02d".format(seconds / 60, seconds % 60), color = contrastColors().primary,
             fontSize = 64.sp, fontWeight = FontWeight.Thin,
-            style = MaterialTheme.typography.displayLarge.copy(fontFamily = AppFontFamily, letterSpacing = (-0.5).sp),
+            style = MaterialTheme.typography.displayLarge.copy(fontFamily = AppFontFamily, letterSpacing = (-0.5).sp, fontFeatureSettings = "tnum"),
             modifier = Modifier.semantics { contentDescription = "${seconds / 60} minutes ${seconds % 60} seconds remaining" })
         Text(when {
             stored == null -> "Loading timer…"
