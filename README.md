@@ -48,6 +48,10 @@ Then run:
 
 Minimalist Launcher operates completely offline and collects no personal data. See [PRIVACY_POLICY.md](PRIVACY_POLICY.md) for details.
 
+## Support
+
+Minimalist Launcher is free and open-source. If it helps you, optional donations are welcome via UPI: `raghuvaranchowdary1@ybl`
+
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
